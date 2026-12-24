@@ -18,19 +18,41 @@ _jarvis_spec.loader.exec_module(jarvis)
 class JarvisDesktopApp:
     """Iron Man themed Desktop GUI for JARVIS."""
 
+    THEMES = {
+        "dark": {
+            "bg": "#080B12",
+            "surface": "#101725",
+            "card": "#151F30",
+            "text": "#F4F7FC",
+            "accent": "#35D6F2",
+            "on_accent": "#080B12",
+            "ring": "#35D6F2",
+        },
+        "light": {
+            "bg": "#F8FAFC",
+            "surface": "#FFFFFF",
+            "card": "#F1F5F9",
+            "text": "#0F172A",
+            "accent": "#0284C7",
+            "on_accent": "#FFFFFF",
+            "ring": "#0284C7",
+        },
+    }
+
     STATE_COLORS = {
-        "LOADING": "#f59e0b",
-        "IDLE": "#22c55e",
-        "LISTENING": "#3b82f6",
-        "THINKING": "#f59e0b",
-        "SPEAKING": "#22c55e",
+        "LOADING": "#F5B94C",
+        "IDLE": "#35C98A",
+        "LISTENING": "#35D6F2",
+        "THINKING": "#8275FF",
+        "SPEAKING": "#35C98A",
     }
 
     def __init__(self, root):
         self.root = root
-        self.root.title("JARVIS")
-        self.root.geometry("760x560")
-        self.root.configure(bg="#111113")
+        self.root.title("J.A.R.V.I.S. 3.0")
+        self.root.geometry("860x620")
+        self.current_theme = "dark"
+        self.root.configure(bg=self.THEMES[self.current_theme]["bg"])
 
         self.ui_queue = queue.Queue()
         self.listening_active = True
@@ -41,49 +63,79 @@ class JarvisDesktopApp:
         self.history = deque(self.memory.load_recent_messages(jarvis.MAX_HISTORY_MESSAGES), maxlen=jarvis.MAX_HISTORY_MESSAGES)
 
         self._build_ui()
+        self._apply_theme()
         self.root.after(100, self._poll_ui)
         threading.Thread(target=self._init_and_run_voice, daemon=True).start()
 
     def _build_ui(self):
-        top = tk.Frame(self.root, bg="#18181b", height=48)
-        top.pack(fill="x", padx=14, pady=(14, 6))
+        self.top = tk.Frame(self.root, height=54)
+        self.top.pack(fill="x", padx=16, pady=(14, 8))
 
-        self.status_dot = tk.Canvas(top, width=14, height=14, bg="#18181b", highlightthickness=0)
-        self.status_dot.pack(side="left", padx=(12, 8), pady=12)
-        self.orb = self.status_dot.create_oval(2, 2, 12, 12, fill="#f59e0b", outline="")
+        self.status_dot = tk.Canvas(self.top, width=22, height=22, highlightthickness=0)
+        self.status_dot.pack(side="left", padx=(14, 10), pady=14)
+        self.orb_ring = self.status_dot.create_oval(2, 2, 20, 20, outline="#35D6F2", width=1.5)
+        self.orb = self.status_dot.create_oval(6, 6, 16, 16, fill="#F5B94C", outline="")
 
         self.status_lbl = tk.Label(
-            top, text="JARVIS · Loading", fg="#f4f4f5", bg="#18181b", font=("Segoe UI", 10, "bold")
+            self.top, text="J.A.R.V.I.S. · Initializing", font=("Segoe UI", 10, "bold")
         )
         self.status_lbl.pack(side="left")
 
         self.mute_btn = tk.Button(
-            top, text="Mute Mic", command=self._toggle_mic, bg="#27272a", fg="#f4f4f5", relief="flat", padx=12, pady=4, font=("Segoe UI", 9)
+            self.top, text="Mute Mic", command=self._toggle_mic, relief="flat", padx=12, pady=5, font=("Segoe UI", 9)
         )
-        self.mute_btn.pack(side="right", padx=10, pady=8)
+        self.mute_btn.pack(side="right", padx=12, pady=10)
 
         self.web_btn = tk.Button(
-            top, text="Open Web App", command=lambda: webbrowser.open("http://127.0.0.1:8000"), bg="#151F30", fg="#35D6F2", relief="flat", padx=12, pady=4, font=("Segoe UI", 9, "bold")
+            self.top, text="Open Web App", command=lambda: webbrowser.open("http://127.0.0.1:8000"), relief="flat", padx=12, pady=5, font=("Segoe UI", 9, "bold")
         )
-        self.web_btn.pack(side="right", padx=(0, 6), pady=8)
+        self.web_btn.pack(side="right", padx=(0, 6), pady=10)
+
+        self.theme_btn = tk.Button(
+            self.top, text="Light", command=self._toggle_theme, relief="flat", padx=12, pady=5, font=("Segoe UI", 9)
+        )
+        self.theme_btn.pack(side="right", padx=(0, 6), pady=10)
 
         self.chat = scrolledtext.ScrolledText(
-            self.root, bg="#111113", fg="#e4e4e7", font=("Segoe UI", 10), wrap="word", relief="flat", padx=16, pady=12
+            self.root, font=("Segoe UI", 10), wrap="word", relief="flat", padx=18, pady=12
         )
-        self.chat.pack(fill="both", expand=True, padx=14, pady=6)
+        self.chat.pack(fill="both", expand=True, padx=16, pady=6)
         self.chat.config(state="disabled")
 
-        bottom = tk.Frame(self.root, bg="#111113")
-        bottom.pack(fill="x", padx=14, pady=(6, 14))
+        self.bottom = tk.Frame(self.root)
+        self.bottom.pack(fill="x", padx=16, pady=(6, 16))
 
-        self.entry = tk.Entry(bottom, bg="#18181b", fg="#f4f4f5", insertbackground="#f4f4f5", font=("Segoe UI", 10), relief="flat")
-        self.entry.pack(side="left", fill="x", expand=True, ipady=9, padx=(0, 8))
+        self.entry = tk.Entry(self.bottom, font=("Segoe UI", 10), relief="flat")
+        self.entry.pack(side="left", fill="x", expand=True, ipady=10, padx=(0, 10))
         self.entry.bind("<Return>", lambda _e: self._on_send_text())
 
-        send_btn = tk.Button(
-            bottom, text="Send", command=self._on_send_text, bg="#fafafa", fg="#09090b", font=("Segoe UI", 9, "bold"), relief="flat", padx=16, pady=7
+        self.send_btn = tk.Button(
+            self.bottom, text="Send", command=self._on_send_text, font=("Segoe UI", 9, "bold"), relief="flat", padx=18, pady=8
         )
-        send_btn.pack(side="right")
+        self.send_btn.pack(side="right")
+
+    def _toggle_theme(self):
+        self.current_theme = "light" if self.current_theme == "dark" else "dark"
+        self._apply_theme()
+
+    def _apply_theme(self):
+        t = self.THEMES[self.current_theme]
+        self.root.configure(bg=t["bg"])
+        self.top.configure(bg=t["surface"])
+        self.status_dot.configure(bg=t["surface"])
+        self.status_dot.itemconfig(self.orb_ring, outline=t["ring"])
+        self.status_lbl.configure(fg=t["text"], bg=t["surface"])
+        self.mute_btn.configure(bg=t["card"], fg=t["text"])
+        self.web_btn.configure(bg=t["card"], fg=t["accent"])
+        self.theme_btn.configure(
+            bg=t["card"],
+            fg=t["text"],
+            text="Light" if self.current_theme == "dark" else "Dark",
+        )
+        self.chat.configure(bg=t["bg"], fg=t["text"])
+        self.bottom.configure(bg=t["bg"])
+        self.entry.configure(bg=t["surface"], fg=t["text"], insertbackground=t["accent"])
+        self.send_btn.configure(bg=t["accent"], fg=t["on_accent"])
 
     def _set_state(self, state):
         self.ui_queue.put(("state", state))

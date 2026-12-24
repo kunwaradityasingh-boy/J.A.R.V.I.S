@@ -93,12 +93,12 @@ def init_speaker():
 
 SVS_FLAGS_ASYNC = 1
 SVS_PURGE_BEFORE_SPEAK = 2
-EDGE_TTS_VOICE = "en-US-AriaNeural"
+EDGE_TTS_VOICE = "en-IN-NeerjaNeural"
 
 
 async def _synthesize_edge_tts(text):
     """Synthesize speech to MP3 bytes using Microsoft Edge neural TTS."""
-    communicate = edge_tts.Communicate(text, EDGE_TTS_VOICE, rate="+12%")
+    communicate = edge_tts.Communicate(text, EDGE_TTS_VOICE, rate="+15%")
     audio_bytes = bytearray()
     async for chunk in communicate.stream():
         if chunk["type"] == "audio":
