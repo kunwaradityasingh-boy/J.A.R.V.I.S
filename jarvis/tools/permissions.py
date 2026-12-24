@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ipaddress
 from enum import IntEnum
 from urllib.parse import urlparse
 
@@ -21,10 +22,19 @@ DEFAULT_ALLOWED_APPS = frozenset({"chrome", "code", "notepad", "calc", "explorer
 
 
 def validate_https_url(url: str) -> str:
-    """Ensure URLs use http(s) and have a valid network location."""
+    """Ensure URLs use http(s) and do not target private, loopback, or link-local IPs."""
     parsed = urlparse(url.strip())
     if parsed.scheme not in ("http", "https") or not parsed.netloc:
         raise PermissionDeniedError(f"Blocked unsafe URL: {url!r}")
+    host = (parsed.hostname or "").lower()
+    if host in ("localhost", "127.0.0.1", "::1", "0.0.0.0"):
+        raise PermissionDeniedError(f"Blocked loopback/local host: {host!r}")
+    try:
+        ip = ipaddress.ip_address(host)
+        if ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_reserved:
+            raise PermissionDeniedError(f"Blocked non-public IP: {host!r}")
+    except ValueError:
+        pass  # Domain name, not a raw IP literal
     return url.strip()
 
 

@@ -1,0 +1,46 @@
+"""Auth-protected FastAPI gateway for J.A.R.V.I.S. 2.1."""
+
+from __future__ import annotations
+
+import os
+from fastapi import Depends, FastAPI, Header, HTTPException, status
+from pydantic import BaseModel
+
+from jarvis.core.orchestrator import JarvisOrchestrator
+
+app = FastAPI(title="J.A.R.V.I.S. 2.1 Gateway")
+_orchestrator: JarvisOrchestrator | None = None
+
+
+def get_orchestrator() -> JarvisOrchestrator:
+    global _orchestrator
+    if _orchestrator is None:
+        _orchestrator = JarvisOrchestrator()
+    return _orchestrator
+
+
+def verify_bearer_token(authorization: str | None = Header(default=None)) -> str:
+    expected = os.environ.get("JARVIS_API_TOKEN", "dev-secret-token")
+    if not authorization or not authorization.startswith("Bearer "):
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Missing Bearer token")
+    token = authorization.removeprefix("Bearer ").strip()
+    if token != expected:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid token")
+    return token
+
+
+class ChatRequest(BaseModel):
+    text: str
+    session_id: str = "web-default"
+
+
+@app.get("/health")
+def health():
+    return {"status": "ok", "version": "2.1.0-alpha"}
+
+
+@app.post("/api/v1/chat")
+def chat(req: ChatRequest, _token: str = Depends(verify_bearer_token)):
+    orch = get_orchestrator()
+    res = orch.handle_text(req.text, session_id=req.session_id)
+    return {"reply": res.text, "lang": res.lang, "intent": res.intent.value, "model": res.model}
