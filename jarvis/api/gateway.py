@@ -20,7 +20,12 @@ def get_orchestrator() -> JarvisOrchestrator:
 
 
 def verify_bearer_token(authorization: str | None = Header(default=None)) -> str:
-    expected = os.environ.get("JARVIS_API_TOKEN", "dev-secret-token")
+    expected = os.environ.get("JARVIS_API_TOKEN", "").strip()
+    if not expected:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="JARVIS_API_TOKEN is not configured on the server",
+        )
     if not authorization or not authorization.startswith("Bearer "):
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Missing Bearer token")
     token = authorization.removeprefix("Bearer ").strip()

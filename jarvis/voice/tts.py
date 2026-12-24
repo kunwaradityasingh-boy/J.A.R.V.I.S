@@ -6,6 +6,7 @@ import asyncio
 import io
 import msvcrt
 import time
+from dataclasses import dataclass
 
 import av
 import edge_tts
@@ -19,13 +20,23 @@ _EDGE_VOICES = {
 }
 
 
+@dataclass(frozen=True)
+class VoiceProfile:
+    """Configurable neural/offline voice profile with speed and pitch."""
+
+    name: str = "jarvis-default"
+    lang: str = "en"
+    rate: str = "+0%"
+    pitch: str = "+0Hz"
+
+
 def select_edge_voice(lang: str = "en") -> str:
     """Return the appropriate neural TTS voice for the detected language."""
     return _EDGE_VOICES.get(lang, _EDGE_VOICES["en"])
 
 
-async def _synthesize_edge_tts(text: str, voice_name: str) -> bytes:
-    communicate = edge_tts.Communicate(text, voice_name)
+async def _synthesize_edge_tts(text: str, voice_name: str, rate: str = "+0%", pitch: str = "+0Hz") -> bytes:
+    communicate = edge_tts.Communicate(text, voice_name, rate=rate, pitch=pitch)
     audio_bytes = bytearray()
     async for chunk in communicate.stream():
         if chunk["type"] == "audio":
@@ -49,13 +60,14 @@ class VoiceSpeaker:
             self._sapi = voice
         return self._sapi
 
-    def speak(self, text: str, lang: str = "en") -> None:
+    def speak(self, text: str, lang: str = "en", profile: VoiceProfile | None = None) -> None:
         """Speak text using edge-tts, falling back to offline SAPI if unavailable."""
         if not text:
             return
-        voice_name = select_edge_voice(lang)
+        prof = profile or VoiceProfile(lang=lang)
+        voice_name = select_edge_voice(prof.lang)
         try:
-            mp3_bytes = asyncio.run(_synthesize_edge_tts(text, voice_name))
+            mp3_bytes = asyncio.run(_synthesize_edge_tts(text, voice_name, rate=prof.rate, pitch=prof.pitch))
             if mp3_bytes:
                 self._play_mp3_interruptible(mp3_bytes)
                 return
