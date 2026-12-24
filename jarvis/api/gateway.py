@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import os
+from pathlib import Path
 from fastapi import Depends, FastAPI, Header, HTTPException, status
+from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel
 
 from jarvis.core.orchestrator import JarvisOrchestrator
@@ -42,6 +44,14 @@ class ChatRequest(BaseModel):
 @app.get("/")
 def root():
     return {"service": "J.A.R.V.I.S. 3.0 API Gateway", "health": "/health", "chat": "/api/v1/chat"}
+
+
+@app.get("/favicon.ico")
+def favicon():
+    icon_path = Path(__file__).resolve().parents[2] / "assets" / "brand" / "jarvis_icon.svg"
+    if icon_path.exists():
+        return FileResponse(icon_path, media_type="image/svg+xml")
+    return Response(status_code=204)
 
 
 @app.get("/health")

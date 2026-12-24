@@ -3,7 +3,7 @@ import json
 from collections import deque
 from pathlib import Path
 from fastapi import FastAPI
-from fastapi.responses import HTMLResponse, StreamingResponse
+from fastapi.responses import FileResponse, HTMLResponse, Response, StreamingResponse
 from pydantic import BaseModel
 import requests
 import uvicorn
@@ -195,6 +195,14 @@ function startMic() {
 @app.get("/", response_class=HTMLResponse)
 def index():
     return HTML_PAGE
+
+
+@app.get("/favicon.ico")
+def favicon():
+    icon_path = Path(__file__).resolve().parent / "assets" / "brand" / "jarvis_icon.svg"
+    if icon_path.exists():
+        return FileResponse(icon_path, media_type="image/svg+xml")
+    return Response(status_code=204)
 
 
 @app.post("/api/ask_stream")
