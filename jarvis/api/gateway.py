@@ -39,6 +39,11 @@ class ChatRequest(BaseModel):
     session_id: str = "web-default"
 
 
+@app.get("/")
+def root():
+    return {"service": "J.A.R.V.I.S. 3.0 API Gateway", "health": "/health", "chat": "/api/v1/chat"}
+
+
 @app.get("/health")
 def health():
     return {"status": "ok", "version": "2.1.0-alpha"}

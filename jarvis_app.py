@@ -1,6 +1,7 @@
 import queue
 import threading
 import tkinter as tk
+import webbrowser
 from collections import deque
 from tkinter import scrolledtext
 import importlib.util
@@ -60,6 +61,11 @@ class JarvisDesktopApp:
             top, text="Mute Mic", command=self._toggle_mic, bg="#27272a", fg="#f4f4f5", relief="flat", padx=12, pady=4, font=("Segoe UI", 9)
         )
         self.mute_btn.pack(side="right", padx=10, pady=8)
+
+        self.web_btn = tk.Button(
+            top, text="Open Web App", command=lambda: webbrowser.open("http://127.0.0.1:8000"), bg="#151F30", fg="#35D6F2", relief="flat", padx=12, pady=4, font=("Segoe UI", 9, "bold")
+        )
+        self.web_btn.pack(side="right", padx=(0, 6), pady=8)
 
         self.chat = scrolledtext.ScrolledText(
             self.root, bg="#111113", fg="#e4e4e7", font=("Segoe UI", 10), wrap="word", relief="flat", padx=16, pady=12

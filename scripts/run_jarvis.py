@@ -35,6 +35,8 @@ def main() -> int:
     try:
         ui_proc = subprocess.run([python_exe, str(ROOT_DIR / target_script)], cwd=str(ROOT_DIR))
         return ui_proc.returncode
+    except KeyboardInterrupt:
+        return 0
     finally:
         api_proc.terminate()
         api_proc.wait(timeout=5)

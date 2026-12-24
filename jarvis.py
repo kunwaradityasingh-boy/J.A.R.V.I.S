@@ -140,16 +140,34 @@ def speak(voice, text):
         pass
 
     try:
-        voice.Speak(text, SVS_FLAGS_ASYNC | SVS_PURGE_BEFORE_SPEAK)
-        while voice.Status.RunningState == 2:  # 2 = SRSEIsSpeaking
+        import pythoncom
+
+        pythoncom.CoInitialize()
+        thread_voice = win32com.client.Dispatch("SAPI.SpVoice")
+        thread_voice.Rate = 0
+        thread_voice.Volume = 100
+        if voice is not None:
+            try:
+                thread_voice.Voice = voice.Voice
+            except Exception:
+                pass
+        thread_voice.Speak(text, SVS_FLAGS_ASYNC | SVS_PURGE_BEFORE_SPEAK)
+        while thread_voice.Status.RunningState == 2:  # 2 = SRSEIsSpeaking
             if msvcrt.kbhit():
                 msvcrt.getch()
-                voice.Speak("", SVS_PURGE_BEFORE_SPEAK)
+                thread_voice.Speak("", SVS_PURGE_BEFORE_SPEAK)
                 print("[Speech interrupted]")
                 break
             time.sleep(0.05)
     except Exception as error:
         print("Voice output error:", error)
+    finally:
+        try:
+            import pythoncom
+
+            pythoncom.CoUninitialize()
+        except Exception:
+            pass
 
 
 # ================= PC CONTROL / SYSTEM COMMANDS =================
