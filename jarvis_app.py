@@ -3,10 +3,15 @@ import threading
 import tkinter as tk
 from collections import deque
 from tkinter import scrolledtext
+import importlib.util
+from pathlib import Path
 from faster_whisper import WhisperModel
-import jarvis
 from jarvis_features import MemoryDB, load_or_create_routines
 from jarvis_pro import LocalRAG, get_active_window_title, start_proactive_watcher
+
+_jarvis_spec = importlib.util.spec_from_file_location("jarvis_legacy", Path(__file__).with_name("jarvis.py"))
+jarvis = importlib.util.module_from_spec(_jarvis_spec)
+_jarvis_spec.loader.exec_module(jarvis)
 
 
 class JarvisDesktopApp:
