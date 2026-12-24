@@ -66,10 +66,10 @@ OLLAMA_MODEL = "qwen2.5:3b"
 MAX_HISTORY_MESSAGES = 20  # 10 user + 10 assistant turns
 
 SYSTEM_PROMPT = (
-    "You are JARVIS, Aditya's personal AI assistant. "
-    "Always reply in crisp, natural English only, even if the user speaks in Hindi or Hinglish. "
-    "Address Aditya respectfully as 'Sir' (or 'Aditya Sir') with subtle wit, intelligence, and loyalty, like JARVIS from Iron Man. "
-    "Answer the user's question directly and concisely. "
+    "You are JARVIS, Kunwar Aditya Singh's (nickname: Aditya) personal AI assistant. "
+    "Auto-detect the user's language (English, Hindi, or Hinglish) and reply naturally in the same language. "
+    "Address him respectfully as 'Aditya' or 'Aditya Sir' with natural warmth, crisp clarity, and intelligence. "
+    "Keep spoken replies concise and conversational, like a modern voice assistant. "
     "Never invent facts; if unsure, clearly say so."
 )
 
@@ -98,7 +98,7 @@ EDGE_TTS_VOICE = "en-US-AriaNeural"
 
 async def _synthesize_edge_tts(text):
     """Synthesize speech to MP3 bytes using Microsoft Edge neural TTS."""
-    communicate = edge_tts.Communicate(text, EDGE_TTS_VOICE)
+    communicate = edge_tts.Communicate(text, EDGE_TTS_VOICE, rate="+12%")
     audio_bytes = bytearray()
     async for chunk in communicate.stream():
         if chunk["type"] == "audio":
@@ -254,13 +254,20 @@ def handle_system_command(text, memory=None, notify_fn=None, routines=None):
             notes = memory.get_notes()
             return "Your recent notes, Sir: " + "; ".join(notes) if notes else "You have no saved notes, Sir."
 
-    rem_match = re.search(r"(\d+)\s*(minute|min|second|sec)", cmd)
-    if ("remind" in cmd or "reminder" in cmd) and rem_match and notify_fn:
+    if ("call " in cmd or "phone " in cmd) and any(w in cmd for w in ("lagao", "karo", "call ", "dial ")):
+        return "Calling requires a paired phone/device, Aditya Sir. Use the Android companion or say 'open whatsapp' to message."
+
+    if ("message " in cmd or "whatsapp" in cmd) and any(w in cmd for w in ("bhejo", "send", "message")):
+        os.startfile("https://web.whatsapp.com")
+        return "Opening WhatsApp Web so you can send the message, Aditya Sir."
+
+    rem_match = re.search(r"(\d+)\s*(minute|min|second|sec|hour|hr|ghante)", cmd)
+    if ("remind" in cmd or "reminder" in cmd or "yaad" in cmd) and rem_match and notify_fn:
         amount = int(rem_match.group(1))
         unit = rem_match.group(2)
-        delay = amount * 60 if unit.startswith("min") else amount
+        delay = amount * 3600 if unit.startswith(("hour", "hr", "ghante")) else (amount * 60 if unit.startswith("min") else amount)
         schedule_reminder(delay, text, notify_fn)
-        return f"Reminder set for {amount} {unit}s, Sir."
+        return f"Reminder set for {amount} {unit}, Aditya Sir."
 
     if "time" in cmd and any(w in cmd for w in ("what", "current", "tell", "kya", "batao")):
         return f"The current time is {datetime.now().strftime('%I:%M %p')}, Sir."

@@ -26,7 +26,7 @@ class VoiceProfile:
 
     name: str = "jarvis-default"
     lang: str = "en"
-    rate: str = "+0%"
+    rate: str = "+12%"
     pitch: str = "+0Hz"
 
 
