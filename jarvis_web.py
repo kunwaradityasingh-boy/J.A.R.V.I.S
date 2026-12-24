@@ -1,13 +1,18 @@
+import importlib.util
 import json
 from collections import deque
+from pathlib import Path
 from fastapi import FastAPI
 from fastapi.responses import HTMLResponse, StreamingResponse
 from pydantic import BaseModel
 import requests
 import uvicorn
-import jarvis
 from jarvis_features import MemoryDB, load_or_create_routines
 from jarvis_pro import LocalRAG, get_active_window_title
+
+_jarvis_spec = importlib.util.spec_from_file_location("jarvis_legacy", Path(__file__).with_name("jarvis.py"))
+jarvis = importlib.util.module_from_spec(_jarvis_spec)
+_jarvis_spec.loader.exec_module(jarvis)
 
 app = FastAPI(title="JARVIS")
 memory = MemoryDB()
