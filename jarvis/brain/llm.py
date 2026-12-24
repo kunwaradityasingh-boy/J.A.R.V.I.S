@@ -21,7 +21,7 @@ class OllamaClient:
         self,
         model: str,
         messages: list[dict[str, str]],
-        temperature: float = 0.2,
+        temperature: float = 0.0,
         num_predict: int = 512,
     ) -> str:
         """Send a non-streaming chat request to Ollama and return the reply."""
@@ -45,7 +45,7 @@ class OllamaClient:
         self,
         model: str,
         messages: list[dict[str, str]],
-        temperature: float = 0.2,
+        temperature: float = 0.0,
         num_predict: int = 512,
     ) -> Iterator[str]:
         """Yield tokens from Ollama /api/chat stream."""

@@ -16,7 +16,7 @@ def test_extract_wake_command():
 
 
 def test_select_edge_voice():
-    assert select_edge_voice("en") == "en-US-AriaNeural"
+    assert select_edge_voice("en") == "en-IN-NeerjaNeural"
     assert select_edge_voice("hi") == "hi-IN-SwaraNeural"
     assert select_edge_voice("hinglish") == "en-IN-NeerjaNeural"
 

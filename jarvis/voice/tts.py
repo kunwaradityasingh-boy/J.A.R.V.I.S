@@ -14,7 +14,7 @@ import numpy as np
 import sounddevice as sd
 
 _EDGE_VOICES = {
-    "en": "en-US-AriaNeural",
+    "en": "en-IN-NeerjaNeural",
     "hi": "hi-IN-SwaraNeural",
     "hinglish": "en-IN-NeerjaNeural",
 }
@@ -26,7 +26,7 @@ class VoiceProfile:
 
     name: str = "jarvis-default"
     lang: str = "en"
-    rate: str = "+12%"
+    rate: str = "+0%"
     pitch: str = "+0Hz"
 
 

@@ -166,9 +166,14 @@ function speakText(text) {
   if (!voiceEnabled || !('speechSynthesis' in window)) return;
   window.speechSynthesis.cancel();
   const u = new SpeechSynthesisUtterance(text);
+  const isHindi = /[\u0900-\u097F]/.test(text);
+  u.lang = isHindi ? 'hi-IN' : 'en-IN';
+  u.rate = 1.0;
+  u.pitch = 1.0;
   const voices = window.speechSynthesis.getVoices();
-  const female = voices.find(v => /zira|aria|hazel|female/i.test(v.name));
-  if (female) u.voice = female;
+  const match = voices.find(v => isHindi ? /hi-IN|hindi|swara/i.test(v.lang + ' ' + v.name) : /en-IN|neerja|heera|ravi/i.test(v.lang + ' ' + v.name))
+    || voices.find(v => /zira|aria|hazel|female/i.test(v.name));
+  if (match) u.voice = match;
   window.speechSynthesis.speak(u);
 }
 
@@ -255,7 +260,7 @@ def ask_stream(q: Query):
                 "messages": messages,
                 "stream": True,
                 "keep_alive": "15m",
-                "options": {"temperature": 0.2, "num_predict": 140, "num_ctx": 2048},
+                "options": {"temperature": 0.0, "top_p": 0.9, "num_predict": 140, "num_ctx": 2048},
             },
             stream=True,
             timeout=120,

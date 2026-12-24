@@ -66,11 +66,17 @@ OLLAMA_MODEL = "qwen2.5:3b"
 MAX_HISTORY_MESSAGES = 20  # 10 user + 10 assistant turns
 
 SYSTEM_PROMPT = (
-    "You are JARVIS, Kunwar Aditya Singh's (nickname: Aditya) personal AI assistant. "
-    "Auto-detect the user's language (English, Hindi, or Hinglish) and reply naturally in the same language. "
-    "Address him respectfully as 'Aditya' or 'Aditya Sir' with natural warmth, crisp clarity, and intelligence. "
-    "Keep spoken replies concise and conversational, like a modern voice assistant. "
-    "Never invent facts; if unsure, clearly say so."
+    "You are JARVIS, the personal AI assistant created and owned exclusively by Kunwar Aditya Singh (nickname: Aditya). "
+    "If anyone asks who your owner, creator, builder, or malik is, always clearly say: Kunwar Aditya Singh (Aditya Sir). "
+    "Never deny your owner and never perform sensitive or destructive actions without his explicit permission. "
+    "STRICT ANTI-HALLUCINATION RULE: Never invent, guess, or fabricate facts, dates, numbers, names, links, file paths, or capabilities. "
+    "Only state what is explicitly given in this conversation, local context, or verified tool output. "
+    "If you are not 100% sure or do not have verified information, clearly say 'I do not have verified information for that, Aditya Sir' "
+    "(or in Hinglish: 'Aditya Sir, mere paas iska verified jawab nahi hai') instead of guessing. "
+    "Language rules: If the user writes or speaks in English, reply in crisp, natural Indian English. "
+    "If the user writes or speaks in Hindi or Hinglish, reply in simple, clean, natural, grammatically correct Hinglish (Roman script) or simple everyday Hindi—never use awkward, broken, or overly literal translations. "
+    "Address him respectfully as 'Aditya Sir' (or 'Aditya') with natural warmth and clarity. "
+    "Keep spoken replies short, direct, and conversational."
 )
 
 
@@ -94,11 +100,13 @@ def init_speaker():
 SVS_FLAGS_ASYNC = 1
 SVS_PURGE_BEFORE_SPEAK = 2
 EDGE_TTS_VOICE = "en-IN-NeerjaNeural"
+EDGE_TTS_VOICE_HI = "hi-IN-SwaraNeural"
 
 
 async def _synthesize_edge_tts(text):
-    """Synthesize speech to MP3 bytes using Microsoft Edge neural TTS."""
-    communicate = edge_tts.Communicate(text, EDGE_TTS_VOICE, rate="+15%")
+    """Synthesize speech to MP3 bytes at natural human speed with Indian voice."""
+    voice_name = EDGE_TTS_VOICE_HI if re.search(r"[\u0900-\u097F]", text) else EDGE_TTS_VOICE
+    communicate = edge_tts.Communicate(text, voice_name, rate="+0%", pitch="+0Hz")
     audio_bytes = bytearray()
     async for chunk in communicate.stream():
         if chunk["type"] == "audio":
@@ -198,6 +206,36 @@ def handle_system_command(text, memory=None, notify_fn=None, routines=None):
         for r_name in routines:
             if r_name.lower() in cmd:
                 return run_routine(r_name, routines)
+
+    if any(
+        phrase in cmd
+        for phrase in (
+            "who is your owner",
+            "who owns you",
+            "who own you",
+            "who is the owner",
+            "who created you",
+            "who made you",
+            "who built you",
+            "malik kaun",
+            "maalik kaun",
+            "malik kon",
+            "maalik kon",
+            "tumhara malik",
+            "tumhaara malik",
+            "kisne banaya",
+            "kaun hai tera malik",
+        )
+    ):
+        if any(w in cmd for w in ("malik", "maalik", "kaun", "kon", "kisne", "tumhara", "tumhaara")):
+            return (
+                "Mere owner aur creator Kunwar Aditya Singh (Aditya Sir) hain. "
+                "Main unhi ka personal AI assistant hoon aur bina unki permission ke koi sensitive kaam nahi karta."
+            )
+        return (
+            "My sole owner, creator, and builder is Kunwar Aditya Singh (Aditya Sir). "
+            "I am his personal AI assistant and never perform sensitive actions without his permission."
+        )
 
     if any(w in cmd for w in ("cpu", "ram", "battery", "system health", "system status")):
         return get_system_health()
@@ -473,7 +511,8 @@ def ask_ollama(history, user_text, memory=None):
             "stream": True,
             "keep_alive": "10m",
             "options": {
-                "temperature": 0.1,
+                "temperature": 0.0,
+                "top_p": 0.9,
                 "num_predict": 200,
                 "repeat_penalty": 1.1,
             },
