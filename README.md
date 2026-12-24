@@ -1,35 +1,39 @@
-# J.A.R.V.I.S. — Local AI Assistant
+# J.A.R.V.I.S. 3.0 — Personal AI Operating System
 
-A fast, privacy-first personal AI assistant for Windows powered by **Faster-Whisper**, **Ollama (`qwen2.5:3b`)**, and **Edge Neural TTS**, available as a **CLI**, **Desktop App (`JARVIS.exe`)**, and **Web App**.
+**Just A Rather Very Intelligent System** — A local-first, modular, multimodal personal AI assistant built for **Windows PC**, **Web**, and **Android**.
 
-## Features
-- **Hands-Free Wake Word**: Say `"Hey JARVIS"` once to start a continuous conversation; say `"bye"`, `"exit"`, or `"close"` to shut down.
-- **Natural Neural Female Voice**: Uses `edge-tts` (`en-US-AriaNeural`) with automatic fallback to Windows SAPI.
-- **Desktop & Web Interfaces**:
-  - **Desktop App** (`jarvis_app.py` / `JARVIS.exe`): Minimalist dark UI with voice + text input and mic mute toggle.
-  - **Web App** (`jarvis_web.py`): FastAPI + real-time token streaming (`/api/ask_stream`), Markdown/code formatting, browser mic, and quick-action chips.
-- **PC Control & System Commands**: Open apps (`Chrome`, `VS Code`, `Notepad`, `Calculator`, `YouTube`, `Google`), play songs on YouTube, control volume/media, check CPU/RAM/battery, and set voice reminders.
-- **Long-Term Memory & Local RAG**: SQLite-backed conversation/notes memory (`jarvis_memory.db`) and offline document retrieval over `D:\JARVIS\docs`.
-- **Multi-Step Agent & Custom Routines**: Plan and execute multi-step tasks and save custom voice macros in `commands.json`.
+---
 
-## Project Structure
-- `jarvis.py` — Core voice pipeline, STT, Ollama chat, and system commands
-- `jarvis_features.py` — SQLite memory, weather, web search, screen vision, reminders, tray icon, and HUD
-- `jarvis_pro.py` — Proactive battery watcher, Local RAG, active-window context, and multi-step agent
-- `jarvis_app.py` — Desktop GUI application
-- `jarvis_web.py` — FastAPI streaming web application
-- `requirements.txt` — Python dependencies
+## Key Capabilities
+- **AI Brain (`jarvis/brain/`):** Multilingual (English, Hindi, Hinglish), intent & model routing, Ollama local inference (`qwen2.5:3b`) with fallback, personalities, and structured task planning.
+- **Voice Engine (`jarvis/voice/`):** `Hey JARVIS` wake-word detection, `faster-whisper` STT (CUDA/CPU auto-detect), noise reduction & VAD, interruptible neural `edge-tts` with offline Windows SAPI fallback.
+- **Memory & Knowledge (`jarvis/memory/`):** Session-isolated SQLite store, `LocalRAGv2` with source citations, and `PersonalKnowledgeGraph` with JSON export & DB backup.
+- **Security & Tooling (`jarvis/tools/`, `jarvis/security/`):** `PermissionGuard` (Risk Tiers 0–3), app allowlists, SSRF-safe URL validation, device pairing, rate limiting, audit logging, and Emergency Stop.
+- **Specialist Agents & Automation (`jarvis/agents/`, `jarvis/vision/`, `jarvis/proactive/`):** Multi-agent coordinator, Developer Assistant, privacy-gated Vision, PC system/file tools, and proactive health alerts.
+- **Multi-Platform (`apps/`):** PySide6 Desktop HUD, React + TypeScript Web UI, and Kotlin Android companion scaffolds.
+
+---
 
 ## Quick Start
-1. Ensure **Ollama** is running with `qwen2.5:3b`:
-   ```powershell
-   ollama pull qwen2.5:3b
-   ```
-2. Install dependencies:
-   ```powershell
-   pip install -r requirements.txt
-   ```
-3. Run your preferred interface:
-   - **Voice CLI**: `python jarvis.py`
-   - **Desktop App**: `python jarvis_app.py`
-   - **Web App**: `python jarvis_web.py` (open `http://127.0.0.1:8000`)
+
+```powershell
+# 1. Activate virtual environment
+.venv\Scripts\Activate.ps1
+
+# 2. Install dependencies
+pip install -r requirements.txt
+
+# 3. Run test suite
+.venv\Scripts\python.exe -m pytest tests/ -v
+```
+
+### Legacy v1.0 Entrypoints
+- **Voice CLI:** `.venv\Scripts\python.exe jarvis.py`
+- **Desktop GUI:** `.venv\Scripts\python.exe jarvis_app.py`
+- **Web UI:** `.venv\Scripts\python.exe jarvis_web.py`
+
+---
+
+## Documentation
+All 20 engineering specifications are maintained in [`docs/`](docs/):
+- [PRD.md](docs/PRD.md) | [ARCHITECTURE.md](docs/ARCHITECTURE.md) | [SECURITY.md](docs/SECURITY.md) | [IMPLEMENTATION_PLAN.md](docs/IMPLEMENTATION_PLAN.md)
