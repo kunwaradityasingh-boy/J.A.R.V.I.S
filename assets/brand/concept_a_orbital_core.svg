@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 360 100" fill="none">
+  <rect width="360" height="100" rx="16" fill="#0B0D12"/>
+  <!-- Concept A: Orbital Core -->
+  <circle cx="52" cy="50" r="28" stroke="#00D4FF" stroke-width="2.5" stroke-dasharray="110 28" stroke-linecap="round"/>
+  <circle cx="52" cy="50" r="18" stroke="#7C3AED" stroke-width="2" stroke-dasharray="70 24" stroke-linecap="round"/>
+  <circle cx="52" cy="50" r="6" fill="#00D4FF"/>
+  <text x="100" y="58" fill="#F4F4F5" font-family="Inter, Segoe UI, sans-serif" font-size="28" font-weight="700" letter-spacing="6">J.A.R.V.I.S</text>
+</svg>

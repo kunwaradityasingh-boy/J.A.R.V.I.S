@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 380 100" fill="none">
+  <rect width="380" height="100" rx="14" fill="#080B12"/>
+  <circle cx="52" cy="50" r="30" stroke="#35D6F2" stroke-width="2" stroke-dasharray="130 28" stroke-linecap="round"/>
+  <path d="M58 30 V54 C58 63 52 68 44 68 C38 68 34 64 34 59" stroke="#F4F7FC" stroke-width="4" stroke-linecap="round"/>
+  <circle cx="58" cy="23" r="3" fill="#8275FF"/>
+  <text x="102" y="59" fill="#F4F7FC" font-family="Space Grotesk, Inter, Segoe UI, sans-serif" font-size="28" font-weight="700" letter-spacing="5">J.A.R.V.I.S.</text>
+</svg>

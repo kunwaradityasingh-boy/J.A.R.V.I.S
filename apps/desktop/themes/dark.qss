@@ -1,0 +1,31 @@
+/* J.A.R.V.I.S. 3.0 Desktop Dark Theme (PySide6 QSS) */
+QWidget {
+  background-color: #080B12;
+  color: #F4F7FC;
+  font-family: "Inter", "Segoe UI", sans-serif;
+  font-size: 13px;
+}
+
+QFrame#panel, QFrame#card {
+  background-color: #101725;
+  border: 1px solid #1E293B;
+  border-radius: 12px;
+}
+
+QPushButton {
+  background-color: #151F30;
+  color: #F4F7FC;
+  border: 1px solid #1E293B;
+  border-radius: 10px;
+  padding: 8px 14px;
+}
+
+QPushButton:hover {
+  border-color: #35D6F2;
+}
+
+QPushButton#primary {
+  background-color: #35D6F2;
+  color: #080B12;
+  font-weight: 600;
+}
