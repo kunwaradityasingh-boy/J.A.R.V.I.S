@@ -1,8 +1,32 @@
+# Python / Virtual Environment
 .venv/
 __pycache__/
-*.pyc
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Local Data, Models & Secrets
+.env
+.env.*
+!.env.example
 models/
+logs/
+*.log
 jarvis_memory.db
+jarvis_memory.db-*
+backups/
+
+# Build & Packaging
 build/
 dist/
 *.spec
+
+# Node / Web
+apps/web/node_modules/
+apps/web/dist/
+
+# OS / Editor / Scratch
+.DS_Store
+Thumbs.db
+temp-aas/

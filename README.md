@@ -1,39 +1,105 @@
-# J.A.R.V.I.S. 3.0 — Personal AI Operating System
+<p align="center">
+  <img src="assets/brand/jarvis_logo_primary.svg" alt="J.A.R.V.I.S. 3.0 Logo" width="420" />
+</p>
 
-**Just A Rather Very Intelligent System** — A local-first, modular, multimodal personal AI assistant built for **Windows PC**, **Web**, and **Android**.
+<p align="center">
+  <strong>J.A.R.V.I.S. 3.0 — Personal AI Operating System</strong><br />
+  Local-first, modular, multilingual (English, Hindi &amp; Hinglish) AI assistant for <b>Windows PC</b>, <b>Web</b>, and <b>Android</b>.
+</p>
+
+<p align="center">
+  <a href="https://github.com/kunwaradityasingh-boy/J.A.R.V.I.S/actions/workflows/ci.yml">
+    <img src="https://github.com/kunwaradityasingh-boy/J.A.R.V.I.S/actions/workflows/ci.yml/badge.svg" alt="CI Status" />
+  </a>
+  <img src="https://img.shields.io/badge/Python-3.11%2B-35D6F2?logo=python&logoColor=white" alt="Python 3.11+" />
+  <img src="https://img.shields.io/badge/Platform-Windows%2011-0078D4?logo=windows&logoColor=white" alt="Windows 11" />
+  <img src="https://img.shields.io/badge/LLM-Ollama%20Local-8275FF" alt="Ollama Local" />
+  <img src="https://img.shields.io/badge/Tests-35%20Passing-35C98A" alt="Tests Passing" />
+  <img src="https://img.shields.io/badge/License-MIT-F4F7FC" alt="MIT License" />
+</p>
 
 ---
 
-## Key Capabilities
-- **AI Brain (`jarvis/brain/`):** Multilingual (English, Hindi, Hinglish), intent & model routing, Ollama local inference (`qwen2.5:3b`) with fallback, personalities, and structured task planning.
-- **Voice Engine (`jarvis/voice/`):** `Hey JARVIS` wake-word detection, `faster-whisper` STT (CUDA/CPU auto-detect), noise reduction & VAD, interruptible neural `edge-tts` with offline Windows SAPI fallback.
-- **Memory & Knowledge (`jarvis/memory/`):** Session-isolated SQLite store, `LocalRAGv2` with source citations, and `PersonalKnowledgeGraph` with JSON export & DB backup.
-- **Security & Tooling (`jarvis/tools/`, `jarvis/security/`):** `PermissionGuard` (Risk Tiers 0–3), app allowlists, SSRF-safe URL validation, device pairing, rate limiting, audit logging, and Emergency Stop.
-- **Specialist Agents & Automation (`jarvis/agents/`, `jarvis/vision/`, `jarvis/proactive/`):** Multi-agent coordinator, Developer Assistant, privacy-gated Vision, PC system/file tools, and proactive health alerts.
-- **Multi-Platform (`apps/`):** PySide6 Desktop HUD, React + TypeScript Web UI, and Kotlin Android companion scaffolds.
+## Architecture Overview
+
+```mermaid
+flowchart LR
+    U["User (Voice / Text / Web)"] --> UI["Desktop / Web / Android"]
+    UI --> GW["FastAPI Gateway (Bearer Auth)"]
+    GW --> O["JarvisOrchestrator"]
+    O --> B["AI Brain (Router, Prompts, LLM Fallback)"]
+    O --> M["MemoryStore + LocalRAGv2 + Knowledge Graph"]
+    O --> T["ToolRegistry + PermissionGuard (Tier 0-3)"]
+    B --> L["Local Ollama (qwen2.5:3b)"]
+    T --> A["Audit Logs & Safe Executors"]
+```
+
+---
+
+## Key Modules
+
+| Package | Responsibility |
+| :--- | :--- |
+| `jarvis/core/` | Portable `JarvisConfig` (`JARVIS_DATA_DIR`), rotating logging, exceptions, central `JarvisOrchestrator` |
+| `jarvis/brain/` | `OllamaClient` + `FallbackLLMClient` (`temperature=0.0` anti-hallucination), `IntentRouter`, `ModelRouter`, EN/HI/Hinglish prompts & personalities |
+| `jarvis/voice/` | `WhisperSTT` (CUDA/CPU auto-detect), natural Indian `edge-tts` (`en-IN-NeerjaNeural` / `hi-IN-SwaraNeural`, `+0%` rate) + SAPI fallback, VAD & noise gate |
+| `jarvis/memory/` | Session-isolated SQLite `MemoryStore`, `audit_logs`, `LocalRAGv2` with citations, `PersonalKnowledgeGraph` & backup |
+| `jarvis/tools/` | `ToolRegistry`, `PermissionGuard` (Risk Tiers 0–3), SSRF-safe URL validation, sandboxed `SafeFileManager`, system metrics, web research, productivity |
+| `jarvis/agents/` | `AgentCoordinator` (15 specialist roles with logged dispatch) & `DeveloperAssistant` |
+| `jarvis/vision/` | Privacy-gated screen/camera permission manager & Ollama vision analysis |
+| `jarvis/proactive/` | Configurable battery/CPU/RAM/disk threshold monitor with cooldowns |
+| `jarvis/security/` | Device pairing, hashed tokens, RBAC, sliding-window `RateLimiter`, `EmergencyStop` |
+| `jarvis/api/` | Authenticated FastAPI gateway (`/health`, `/api/v1/chat`, `/favicon.ico`) |
+| `apps/` | React + TypeScript Web UI (`apps/web`), PySide6 Desktop HUD (`apps/desktop`), Kotlin Android companion (`apps/android`) |
 
 ---
 
 ## Quick Start
 
+### 1. Setup
 ```powershell
-# 1. Activate virtual environment
+git clone https://github.com/kunwaradityasingh-boy/J.A.R.V.I.S.git
+cd J.A.R.V.I.S
+python -m venv .venv
 .venv\Scripts\Activate.ps1
+pip install -r requirements-dev.txt
+copy .env.example .env
+```
 
-# 2. Install dependencies
-pip install -r requirements.txt
+### 2. Run Everything (One Command)
+Make sure [Ollama](https://ollama.com/) is running (`qwen2.5:3b` pulled), then:
+```powershell
+.\run.ps1
+```
+- Starts the **FastAPI Gateway** on `http://127.0.0.1:8000` (with startup checks for config, SQLite, and Ollama).
+- Launches the **Desktop App** with Dark/Light mode, status orb, voice loop, and **Open Web App** button.
+- For Voice CLI mode only: `.\run.ps1 --cli`
 
-# 3. Run test suite
+### 3. Run Tests
+```powershell
 .venv\Scripts\python.exe -m pytest tests/ -v
 ```
 
-### Legacy v1.0 Entrypoints
-- **Voice CLI:** `.venv\Scripts\python.exe jarvis.py`
-- **Desktop GUI:** `.venv\Scripts\python.exe jarvis_app.py`
-- **Web UI:** `.venv\Scripts\python.exe jarvis_web.py`
+---
+
+## Security & Privacy
+- **Fail-Closed Auth:** `jarvis/api/gateway.py` requires `JARVIS_API_TOKEN` (`503` if unconfigured, `401` if invalid).
+- **Bounded Autonomy:** Destructive (`RiskTier.DESTRUCTIVE`) tools and terminal commands require explicit confirmation.
+- **SSRF & Sandbox Protection:** Private/loopback/link-local IPs are blocked; file operations stay confined inside `SafeFileManager`.
+- **Owner & Anti-Hallucination Policy:** Owned and created by **Kunwar Aditya Singh** (`Aditya`). Strict grounding rules (`temperature=0.0`) prevent fabrication.
+
+See [SECURITY.md](SECURITY.md) and [docs/TOOL_PERMISSION_MATRIX.md](docs/TOOL_PERMISSION_MATRIX.md).
 
 ---
 
-## Documentation
-All 20 engineering specifications are maintained in [`docs/`](docs/):
-- [PRD.md](docs/PRD.md) | [ARCHITECTURE.md](docs/ARCHITECTURE.md) | [SECURITY.md](docs/SECURITY.md) | [IMPLEMENTATION_PLAN.md](docs/IMPLEMENTATION_PLAN.md)
+## Documentation (`docs/`)
+20 engineering specifications are maintained in [`docs/`](docs/):
+- Product & Specs: [PRD.md](docs/PRD.md) · [SRS.md](docs/SRS.md) · [TRD.md](docs/TRD.md) · [DESIGN_SYSTEM.md](docs/DESIGN_SYSTEM.md)
+- Architecture: [ARCHITECTURE.md](docs/ARCHITECTURE.md) · [SYSTEM_DESIGN.md](docs/SYSTEM_DESIGN.md) · [API_SPECIFICATION.md](docs/API_SPECIFICATION.md) · [DATABASE_DESIGN.md](docs/DATABASE_DESIGN.md)
+- Security & Policy: [SECURITY.md](docs/SECURITY.md) · [AI_POLICY.md](docs/AI_POLICY.md) · [TOOL_PERMISSION_MATRIX.md](docs/TOOL_PERMISSION_MATRIX.md) · [PRIVACY_POLICY.md](docs/PRIVACY_POLICY.md)
+- Operations: [IMPLEMENTATION_PLAN.md](docs/IMPLEMENTATION_PLAN.md) · [TESTING.md](docs/TESTING.md) · [DEPLOYMENT.md](docs/DEPLOYMENT.md) · [FAILURE_SIMULATION.md](docs/FAILURE_SIMULATION.md)
+
+---
+
+## License
+Released under the [MIT License](LICENSE) © 2026 **Kunwar Aditya Singh**.
