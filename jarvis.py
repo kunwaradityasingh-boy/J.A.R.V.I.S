@@ -463,7 +463,7 @@ def ask_ollama(history, user_text, memory=None):
     history.append({"role": "user", "content": user_text})
     if memory:
         memory.save_message("user", user_text)
-    messages = [{"role": "system", "content": SYSTEM_PROMPT}, *history]
+    messages = [{"role": "system", "content": SYSTEM_PROMPT}, *list(history)[-6:]]
 
     response = requests.post(
         OLLAMA_CHAT_URL,
@@ -471,6 +471,7 @@ def ask_ollama(history, user_text, memory=None):
             "model": OLLAMA_MODEL,
             "messages": messages,
             "stream": True,
+            "keep_alive": "10m",
             "options": {
                 "temperature": 0.1,
                 "num_predict": 200,

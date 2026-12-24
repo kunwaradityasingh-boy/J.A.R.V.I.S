@@ -21,6 +21,21 @@ def main() -> int:
     if not os.environ.get("JARVIS_API_TOKEN"):
         os.environ["JARVIS_API_TOKEN"] = secrets.token_urlsafe(24)
 
+    sys.path.insert(0, str(ROOT_DIR))
+    from jarvis.core.config import get_config
+    from jarvis.memory.db import MemoryStore
+    import requests
+
+    cfg = get_config()
+    cfg.ensure_directories()
+    store = MemoryStore(cfg.db_path)
+    store.close()
+
+    try:
+        requests.get(f"{cfg.ollama_host}/api/tags", timeout=3).raise_for_status()
+    except Exception:
+        print(f"[WARN] Ollama not reachable at {cfg.ollama_host}. Start 'ollama serve' if needed.")
+
     if args.check:
         print("J.A.R.V.I.S. launcher ready.")
         return 0
