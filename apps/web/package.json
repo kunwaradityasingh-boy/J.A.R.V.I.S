@@ -1,0 +1,12 @@
+{
+  "name": "jarvis-web",
+  "version": "3.0.0",
+  "private": true,
+  "dependencies": {
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1"
+  },
+  "devDependencies": {
+    "typescript": "^5.6.0"
+  }
+}

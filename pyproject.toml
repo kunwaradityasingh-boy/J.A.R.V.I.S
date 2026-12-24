@@ -1,0 +1,17 @@
+[project]
+name = "jarvis-ai-os"
+version = "3.0.0-alpha"
+description = "J.A.R.V.I.S. 3.0 — Local-first Personal AI Operating System"
+requires-python = ">=3.11"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-v"
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+
+[tool.mypy]
+python_version = "3.11"
+ignore_missing_imports = true

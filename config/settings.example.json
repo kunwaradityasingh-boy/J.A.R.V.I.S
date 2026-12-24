@@ -1,0 +1,9 @@
+{
+  "JARVIS_DATA_DIR": "",
+  "OLLAMA_HOST": "http://127.0.0.1:11434",
+  "JARVIS_OLLAMA_MODEL": "qwen2.5:3b",
+  "JARVIS_VISION_MODEL": "llava",
+  "JARVIS_WHISPER_SIZE": "small",
+  "JARVIS_MAX_HISTORY": 20,
+  "JARVIS_MAX_AGENT_STEPS": 5
+}
