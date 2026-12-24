@@ -212,18 +212,24 @@ def ask_stream(q: Query):
         if active_win:
             extra.append(f"[Active Window: {active_win}]")
         if rag_ctx:
-            extra.append(f"[Local Docs Context:\n{rag_ctx[:1200]}]")
+            extra.append(f"[Local Docs Context:\n{rag_ctx[:500]}]")
         prompt_text = f"{text}\n\n" + "\n".join(extra)
 
     history.append({"role": "user", "content": prompt_text})
     memory.save_message("user", prompt_text)
-    messages = [{"role": "system", "content": jarvis.SYSTEM_PROMPT}, *history]
+    messages = [{"role": "system", "content": jarvis.SYSTEM_PROMPT}, *list(history)[-6:]]
 
     def _gen():
         full = []
         resp = requests.post(
             jarvis.OLLAMA_CHAT_URL,
-            json={"model": jarvis.OLLAMA_MODEL, "messages": messages, "stream": True, "options": {"temperature": 0.2, "num_predict": 512}},
+            json={
+                "model": jarvis.OLLAMA_MODEL,
+                "messages": messages,
+                "stream": True,
+                "keep_alive": "10m",
+                "options": {"temperature": 0.2, "num_predict": 200},
+            },
             stream=True,
             timeout=120,
         )
