@@ -34,6 +34,12 @@ HTML_PAGE = """<!DOCTYPE html>
   .controls { display:flex; gap:8px; }
   .btn-ghost { background:transparent; color:var(--muted); border:1px solid var(--border); padding:6px 12px; border-radius:8px; font-size:12.5px; cursor:pointer; transition:all 0.15s; }
   .btn-ghost:hover { color:var(--text); background:var(--card); }
+  .btn-stop { background:transparent; color:#F16B75; border:1px solid #F16B75; padding:6px 12px; border-radius:8px; font-size:12.5px; font-weight:600; cursor:pointer; transition:all 0.15s; }
+  .btn-stop:hover { background:#F16B75; color:#080B12; }
+  .preview-bar { max-width:740px; margin:0 auto 8px; display:none; align-items:center; justify-content:space-between; background:var(--surface); border:1px solid var(--border); border-radius:10px; padding:6px 12px; font-size:12.5px; color:var(--muted); }
+  .preview-bar.show { display:flex; }
+  .preview-left { display:flex; align-items:center; gap:8px; }
+  .preview-left img { width:34px; height:34px; object-fit:cover; border-radius:6px; border:1px solid var(--border); }
   #chat { flex:1; overflow-y:auto; padding:28px 20px; display:flex; flex-direction:column; gap:18px; max-width:740px; width:100%; margin:0 auto; }
   .msg { max-width:85%; line-height:1.6; font-size:14.5px; }
   .user { align-self:flex-end; background:var(--surface); border:1px solid var(--border); padding:10px 15px; border-radius:14px; color:var(--text); }
@@ -72,6 +78,7 @@ HTML_PAGE = """<!DOCTYPE html>
     <span id="status" style="font-size:12px;color:var(--muted);font-weight:400;letter-spacing:0;">Ready</span>
   </div>
   <div class="controls">
+    <button class="btn-stop" id="stopBtn" onclick="stopAll()">Stop</button>
     <button class="btn-ghost" id="themeBtn" onclick="toggleTheme()">Light</button>
     <button class="btn-ghost" id="voiceBtn" onclick="toggleVoice()">Voice: On</button>
     <button class="btn-ghost" onclick="clearChat()">Clear</button>
@@ -88,8 +95,17 @@ HTML_PAGE = """<!DOCTYPE html>
     <button class="chip" onclick="quickAsk('Open YouTube')">YouTube</button>
     <button class="chip" onclick="quickAsk('Work mode')">Work mode</button>
   </div>
+  <div id="photoPreview" class="preview-bar">
+    <div class="preview-left">
+      <img id="photoThumb" alt="Selected photo preview" />
+      <span id="photoName"></span>
+    </div>
+    <button class="btn-ghost" onclick="clearPhoto()">Remove</button>
+  </div>
   <div class="input-box">
-    <input id="input" placeholder="Message JARVIS..." onkeydown="if(event.key==='Enter')send()" />
+    <input id="photoInput" type="file" accept="image/*" capture="environment" hidden onchange="onPhotoSelected(this)" />
+    <button class="act-btn" id="photoBtn" type="button" onclick="document.getElementById('photoInput').click()" style="background:var(--card);color:var(--text);border:1px solid var(--border);">Photo</button>
+    <input id="input" placeholder="Message JARVIS or upload a photo..." onkeydown="if(event.key==='Enter')send()" />
     <button class="act-btn" id="micBtn" onclick="startMic()">Mic</button>
     <button class="act-btn" id="sendBtn" onclick="send()">Send</button>
   </div>
@@ -100,6 +116,39 @@ const input = document.getElementById('input');
 const statusEl = document.getElementById('status');
 const orb = document.getElementById('orb');
 let voiceEnabled = true;
+let activeController = null;
+let selectedPhotoBase64 = '';
+let selectedPhotoName = '';
+
+function stopAll() {
+  if ('speechSynthesis' in window) window.speechSynthesis.cancel();
+  if (activeController) {
+    try { activeController.abort(); } catch (_) {}
+    activeController = null;
+  }
+  setState('Stopped');
+}
+
+function onPhotoSelected(el) {
+  const file = el.files && el.files[0];
+  if (!file) return;
+  const reader = new FileReader();
+  reader.onload = () => {
+    selectedPhotoBase64 = String(reader.result || '');
+    selectedPhotoName = file.name;
+    document.getElementById('photoThumb').src = selectedPhotoBase64;
+    document.getElementById('photoName').textContent = file.name;
+    document.getElementById('photoPreview').classList.add('show');
+  };
+  reader.readAsDataURL(file);
+}
+
+function clearPhoto() {
+  selectedPhotoBase64 = '';
+  selectedPhotoName = '';
+  document.getElementById('photoInput').value = '';
+  document.getElementById('photoPreview').classList.remove('show');
+}
 
 (function captureToken() {
   if (window.location.hash && window.location.hash.includes('token=')) {
@@ -185,27 +234,64 @@ function quickAsk(text) { input.value = text; send(); }
 
 async function send() {
   const text = input.value.trim();
-  if (!text) return;
+  if (!text && !selectedPhotoBase64) return;
   let token = getApiToken();
   if (!token) {
     token = (window.prompt('Enter your JARVIS_API_TOKEN:') || '').trim();
     if (!token) return;
     try { sessionStorage.setItem('jarvis-api-token', token); } catch (_) {}
   }
+
+  if (selectedPhotoBase64) {
+    const imgB64 = selectedPhotoBase64;
+    const fname = selectedPhotoName || 'photo';
+    const q = text || 'Describe this photo or document clearly and read any important text.';
+    input.value = '';
+    clearPhoto();
+    addMsg('[Photo: ' + fname + '] ' + q, 'user');
+    setState('Thinking...');
+    const botEl = addMsg('', 'jarvis');
+    botEl.innerHTML = '<div class="typing"><span></span><span></span><span></span></div>';
+    activeController = new AbortController();
+    try {
+      const res = await fetch('/api/v1/vision/analyze', {
+        method:'POST',
+        headers:{'Content-Type':'application/json', 'Authorization':'Bearer ' + token},
+        body:JSON.stringify({image_base64:imgB64, question:q}),
+        signal:activeController.signal
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        botEl.textContent = data.detail || ('Vision error: ' + res.status);
+      } else {
+        botEl.innerHTML = formatMarkdown(data.reply || '');
+        speakText(data.reply || '');
+      }
+    } catch (e) {
+      botEl.textContent = e.name === 'AbortError' ? 'Stopped.' : 'Connection error. Make sure Ollama vision model is running.';
+    }
+    activeController = null;
+    setState('Ready');
+    return;
+  }
+
   input.value = '';
   addMsg(text, 'user');
   setState('Thinking...');
   const botEl = addMsg('', 'jarvis');
   botEl.innerHTML = '<div class="typing"><span></span><span></span><span></span></div>';
   let fullText = '';
+  activeController = new AbortController();
   try {
     const res = await fetch('/api/v1/ask_stream', {
       method:'POST',
       headers:{'Content-Type':'application/json', 'Authorization':'Bearer ' + token},
-      body:JSON.stringify({text, session_id:'web-default'})
+      body:JSON.stringify({text, session_id:'web-default'}),
+      signal:activeController.signal
     });
     if (!res.ok) {
       botEl.textContent = res.status === 401 ? 'Unauthorized: Invalid JARVIS_API_TOKEN.' : ('Server error: ' + res.status);
+      activeController = null;
       setState('Ready');
       return;
     }
@@ -220,12 +306,14 @@ async function send() {
     }
     speakText(fullText);
   } catch (e) {
-    botEl.textContent = 'Connection error. Make sure JARVIS server is running.';
+    botEl.textContent = e.name === 'AbortError' ? (fullText ? fullText + ' [stopped]' : 'Stopped.') : 'Connection error. Make sure JARVIS server is running.';
   }
+  activeController = null;
   setState('Ready');
 }
 
 function startMic() {
+  stopAll();
   const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
   if (!SR) { alert('SpeechRecognition not supported in this browser.'); return; }
   const rec = new SR();

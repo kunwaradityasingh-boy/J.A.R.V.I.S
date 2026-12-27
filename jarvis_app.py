@@ -3,7 +3,7 @@ import threading
 import tkinter as tk
 import webbrowser
 from collections import deque
-from tkinter import scrolledtext
+from tkinter import filedialog, scrolledtext
 import importlib.util
 import os
 import re
@@ -107,6 +107,16 @@ class JarvisDesktopApp:
         )
         self.theme_btn.pack(side="right", padx=(0, 6), pady=10)
 
+        self.photo_btn = tk.Button(
+            self.top, text="Photo", command=self._on_upload_photo, relief="flat", padx=12, pady=5, font=("Segoe UI", 9)
+        )
+        self.photo_btn.pack(side="right", padx=(0, 6), pady=10)
+
+        self.stop_btn = tk.Button(
+            self.top, text="Stop", command=self._on_stop_speaking, bg="#F16B75", fg="#080B12", relief="flat", padx=12, pady=5, font=("Segoe UI", 9, "bold")
+        )
+        self.stop_btn.pack(side="right", padx=(0, 6), pady=10)
+
         self.chat = scrolledtext.ScrolledText(
             self.root, font=("Segoe UI", 10), wrap="word", relief="flat", padx=18, pady=12
         )
@@ -143,6 +153,8 @@ class JarvisDesktopApp:
             fg=t["text"],
             text="Light" if self.current_theme == "dark" else "Dark",
         )
+        self.photo_btn.configure(bg=t["card"], fg=t["text"])
+        self.stop_btn.configure(bg="#F16B75", fg="#080B12")
         self.chat.configure(bg=t["bg"], fg=t["text"])
         self.bottom.configure(bg=t["bg"])
         self.entry.configure(bg=t["surface"], fg=t["text"], insertbackground=t["accent"])
@@ -170,6 +182,41 @@ class JarvisDesktopApp:
     def _toggle_mic(self):
         self.listening_active = not self.listening_active
         self.mute_btn.config(text="Unmute Mic" if not self.listening_active else "Mute Mic")
+
+    def _on_stop_speaking(self):
+        jarvis.stop_speaking()
+        self._set_state("IDLE")
+        self._log("JARVIS", "[Speech interrupted]")
+
+    def _on_upload_photo(self):
+        path = filedialog.askopenfilename(
+            title="Select Photo or Document Image",
+            filetypes=[("Images", "*.png *.jpg *.jpeg *.webp *.bmp")],
+        )
+        if not path:
+            return
+        question = self.entry.get().strip() or "Describe this photo or document clearly and read any important text."
+        self.entry.delete(0, "end")
+        threading.Thread(target=self._analyze_photo_file, args=(path, question), daemon=True).start()
+
+    def _analyze_photo_file(self, path, question):
+        from jarvis.core.config import get_config
+        from jarvis.vision.screen import analyze_image_bytes
+
+        self._log("You", f"[Photo: {Path(path).name}] {question}")
+        self._set_state("THINKING")
+        cfg = get_config()
+        try:
+            image_bytes = Path(path).read_bytes()
+            reply = analyze_image_bytes(
+                image_bytes,
+                question=question,
+                model=cfg.ollama_vision_model,
+                ollama_host=cfg.ollama_host,
+            )
+            self._notify(reply or "Could not extract details from this image, Aditya Sir.")
+        except Exception as exc:
+            self._notify(f"Unable to analyze photo right now, Aditya Sir: {exc}")
 
     def _on_send_text(self):
         text = self.entry.get().strip()
@@ -228,11 +275,16 @@ class JarvisDesktopApp:
             self._notify("Yes, Sir? I am listening.")
 
         while True:
-            if not self.listening_active or jarvis.IS_SPEAKING.is_set():
-                if not self.listening_active:
-                    self._set_state("IDLE")
-                threading.Event().wait(0.15)
+            if not self.listening_active:
+                self._set_state("IDLE")
+                threading.Event().wait(0.2)
                 continue
+            if jarvis.IS_SPEAKING.is_set():
+                threading.Event().wait(0.03)
+                continue
+            if jarvis.BARGE_IN_TRIGGERED.is_set():
+                jarvis.BARGE_IN_TRIGGERED.clear()
+                self._log("JARVIS", "[Listening to your interruption...]")
             self._set_state("LISTENING")
             audio = jarvis.record_utterance(device_id, mic_rate, mic_channels)
             if audio is None:

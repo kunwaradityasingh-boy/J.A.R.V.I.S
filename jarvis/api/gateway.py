@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import base64
+import binascii
 import os
 from pathlib import Path
 from fastapi import Depends, FastAPI, Header, HTTPException, status
@@ -9,7 +11,11 @@ from fastapi.responses import FileResponse, HTMLResponse, Response, StreamingRes
 from pydantic import BaseModel
 
 from jarvis.api.web_ui import HTML_PAGE
+from jarvis.core.exceptions import LLMConnectionError
 from jarvis.core.orchestrator import JarvisOrchestrator
+from jarvis.vision.screen import analyze_image_bytes
+
+MAX_IMAGE_BYTES = 10 * 1024 * 1024  # 10 MB
 
 app = FastAPI(title="J.A.R.V.I.S. 3.0 Gateway")
 _orchestrator: JarvisOrchestrator | None = None
@@ -40,6 +46,39 @@ def verify_bearer_token(authorization: str | None = Header(default=None)) -> str
 class ChatRequest(BaseModel):
     text: str
     session_id: str = "web-default"
+
+
+class VisionRequest(BaseModel):
+    image_base64: str
+    question: str = "Describe this photo or document clearly and read any important text."
+
+
+@app.post("/api/v1/vision/analyze")
+def vision_analyze(req: VisionRequest, _token: str = Depends(verify_bearer_token)):
+    raw_b64 = req.image_base64.strip()
+    if "," in raw_b64 and raw_b64.startswith("data:"):
+        raw_b64 = raw_b64.split(",", 1)[1]
+    try:
+        image_bytes = base64.b64decode(raw_b64, validate=True)
+    except (binascii.Error, ValueError) as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid base64 image data") from exc
+    if not image_bytes or len(image_bytes) > MAX_IMAGE_BYTES:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Image is empty or exceeds 10 MB limit")
+
+    cfg = get_orchestrator().config
+    try:
+        reply = analyze_image_bytes(
+            image_bytes,
+            question=req.question.strip() or "Describe this image.",
+            model=cfg.ollama_vision_model,
+            ollama_host=cfg.ollama_host,
+        )
+    except LLMConnectionError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=f"Vision model '{cfg.ollama_vision_model}' unavailable: {exc}",
+        ) from exc
+    return {"reply": reply, "model": cfg.ollama_vision_model}
 
 
 @app.get("/", response_class=HTMLResponse)

@@ -120,8 +120,82 @@ async def _synthesize_edge_tts(text):
     return bytes(audio_bytes)
 
 
+IS_SPEAKING = threading.Event()
+STOP_SPEAKING = threading.Event()
+BARGE_IN_TRIGGERED = threading.Event()
+BARGE_IN_ENABLED = True
+BARGE_IN_RMS_THRESHOLD = float(os.environ.get("JARVIS_BARGE_IN_RMS", "0.018"))
+BARGE_IN_CONSECUTIVE_CHUNKS = 2
+
+
+def detect_barge_in(
+    rms_values,
+    rms_threshold=BARGE_IN_RMS_THRESHOLD,
+    required_chunks=BARGE_IN_CONSECUTIVE_CHUNKS,
+):
+    """Return True if sustained speech above threshold indicates user barge-in."""
+    streak = 0
+    for rms in rms_values:
+        if rms >= rms_threshold:
+            streak += 1
+            if streak >= required_chunks:
+                return True
+        else:
+            streak = 0
+    return False
+
+
+def monitor_voice_barge_in(
+    device_id=None,
+    sample_rate=None,
+    channels=None,
+    rms_threshold=BARGE_IN_RMS_THRESHOLD,
+    required_chunks=BARGE_IN_CONSECUTIVE_CHUNKS,
+):
+    """Listen for sustained user speech while JARVIS speaks and call stop_speaking()."""
+    if not BARGE_IN_ENABLED:
+        return
+    try:
+        if device_id is None or sample_rate is None or channels is None:
+            device_id, sample_rate, channels = get_input_device_config()
+        chunk_frames = int(sample_rate * CHUNK_DURATION_SEC)
+        streak = 0
+        with sd.InputStream(
+            samplerate=sample_rate,
+            channels=channels,
+            dtype="float32",
+            device=device_id,
+            blocksize=chunk_frames,
+        ) as stream:
+            while IS_SPEAKING.is_set() and not STOP_SPEAKING.is_set():
+                data, _ = stream.read(chunk_frames)
+                mono = data.mean(axis=1) if channels > 1 else data[:, 0]
+                mono = mono - np.mean(mono)
+                rms = float(np.sqrt(np.mean(mono ** 2)))
+                if rms >= rms_threshold:
+                    streak += 1
+                    if streak >= required_chunks:
+                        BARGE_IN_TRIGGERED.set()
+                        print("[Voice barge-in detected — listening...]")
+                        stop_speaking()
+                        return
+                else:
+                    streak = 0
+    except Exception:
+        pass
+
+
+def stop_speaking():
+    """Interrupt any active TTS playback (edge-tts or SAPI)."""
+    STOP_SPEAKING.set()
+    try:
+        sd.stop()
+    except Exception:
+        pass
+
+
 def _play_mp3_interruptible(mp3_bytes):
-    """Decode MP3 bytes with PyAV and play via sounddevice; any key interrupts."""
+    """Decode MP3 bytes with PyAV and play via sounddevice; STOP_SPEAKING or any key interrupts."""
     container = av.open(io.BytesIO(mp3_bytes))
     stream = container.streams.audio[0]
     resampler = av.AudioResampler(format="flt", layout="mono", rate=24000)
@@ -135,6 +209,10 @@ def _play_mp3_interruptible(mp3_bytes):
 
     sd.play(audio, samplerate=24000)
     while sd.get_stream().active:
+        if STOP_SPEAKING.is_set():
+            sd.stop()
+            print("[Speech stopped]")
+            break
         if msvcrt.kbhit():
             msvcrt.getch()
             sd.stop()
@@ -143,20 +221,26 @@ def _play_mp3_interruptible(mp3_bytes):
         time.sleep(0.05)
 
 
-IS_SPEAKING = threading.Event()
-
-
 def speak(voice, text):
     """Speak using natural neural female voice (edge-tts), falling back to SAPI."""
+    STOP_SPEAKING.clear()
+    BARGE_IN_TRIGGERED.clear()
     IS_SPEAKING.set()
+    if BARGE_IN_ENABLED:
+        threading.Thread(target=monitor_voice_barge_in, daemon=True).start()
     try:
         try:
             mp3_bytes = asyncio.run(_synthesize_edge_tts(text))
+            if STOP_SPEAKING.is_set():
+                return
             if mp3_bytes:
                 _play_mp3_interruptible(mp3_bytes)
                 return
         except Exception:
             pass
+
+        if STOP_SPEAKING.is_set():
+            return
 
         try:
             import pythoncom
@@ -172,6 +256,10 @@ def speak(voice, text):
                     pass
             thread_voice.Speak(text, SVS_FLAGS_ASYNC | SVS_PURGE_BEFORE_SPEAK)
             while thread_voice.Status.RunningState == 2:  # 2 = SRSEIsSpeaking
+                if STOP_SPEAKING.is_set():
+                    thread_voice.Speak("", SVS_PURGE_BEFORE_SPEAK)
+                    print("[Speech stopped]")
+                    break
                 if msvcrt.kbhit():
                     msvcrt.getch()
                     thread_voice.Speak("", SVS_PURGE_BEFORE_SPEAK)
