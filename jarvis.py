@@ -123,7 +123,7 @@ async def _synthesize_edge_tts(text):
 IS_SPEAKING = threading.Event()
 STOP_SPEAKING = threading.Event()
 BARGE_IN_TRIGGERED = threading.Event()
-BARGE_IN_ENABLED = True
+BARGE_IN_ENABLED = os.environ.get("JARVIS_BARGE_IN", "0").strip() == "1"
 BARGE_IN_RMS_THRESHOLD = float(os.environ.get("JARVIS_BARGE_IN_RMS", "0.018"))
 BARGE_IN_CONSECUTIVE_CHUNKS = 2
 
