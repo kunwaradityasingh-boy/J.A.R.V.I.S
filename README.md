@@ -14,7 +14,7 @@
   <img src="https://img.shields.io/badge/Python-3.11%2B-35D6F2?logo=python&logoColor=white" alt="Python 3.11+" />
   <img src="https://img.shields.io/badge/Platform-Windows%2011-0078D4?logo=windows&logoColor=white" alt="Windows 11" />
   <img src="https://img.shields.io/badge/LLM-Ollama%20Local-8275FF" alt="Ollama Local" />
-  <img src="https://img.shields.io/badge/Tests-91%20Passing-35C98A" alt="Tests Passing" />
+  <img src="https://img.shields.io/badge/Tests-92%20Passing-35C98A" alt="Tests Passing" />
   <img src="https://img.shields.io/badge/License-MIT-F4F7FC" alt="MIT License" />
 </p>
 
@@ -41,10 +41,11 @@ flowchart LR
 | Package | Responsibility |
 | :--- | :--- |
 | `jarvis/core/` | Portable `JarvisConfig` (`JARVIS_DATA_DIR`), rotating logging, exceptions, central `JarvisOrchestrator` |
-| `jarvis/brain/` | `OllamaClient` + `FallbackLLMClient` (`temperature=0.0` anti-hallucination), `IntentRouter`, `ModelRouter`, EN/HI/Hinglish prompts & personalities |
-| `jarvis/voice/` | `WhisperSTT` (CUDA/CPU auto-detect), natural Indian `edge-tts` (`en-IN-NeerjaNeural` / `hi-IN-SwaraNeural`, `+0%` rate) + SAPI fallback, VAD & noise gate |
-| `jarvis/memory/` | Session-isolated SQLite `MemoryStore`, `audit_logs`, `LocalRAGv2` with citations, `PersonalKnowledgeGraph` & backup |
-| `jarvis/tools/` | `ToolRegistry`, `builtins.py` (including `analyze_screen`, `learn_routine`, Hindi `kholo`, `call_info`), `PermissionGuard` (Risk Tiers 0–3), SSRF-safe URL validation, sandboxed `SafeFileManager`, system metrics, web research, productivity |
+| `jarvis/brain/` | `OllamaClient` + `FallbackLLMClient` (`temperature=0.0` anti-hallucination), `IntentRouter`, `ModelRouter`, safe `tool_calling.py` (never exposes `run_terminal`, confirms app/URL), EN/HI/Hinglish prompts & personalities |
+| `jarvis/voice/` | `WhisperSTT` (CUDA/CPU auto-detect, `hi`/`en` + `ur`→`hi` retry), natural Indian `edge-tts` (`en-IN-NeerjaNeural` / `hi-IN-SwaraNeural`, `+0%` rate) + SAPI fallback, VAD & noise gate, optional voice barge-in (`JARVIS_BARGE_IN=1`, off by default) |
+| `jarvis/memory/` | Session-isolated SQLite `MemoryStore` (persistent reminders, to-dos, `audit_logs`), `LocalRAGv2` with PDF page citations, `ExamQuizSession` (`quiz.py`), `PersonalKnowledgeGraph` & backup |
+| `jarvis/tools/` | `ToolRegistry`, `builtins.py` (`analyze_screen`, `daily_briefing`, reminders/to-dos, `find_files`, `open_safe_file`, `whatsapp_draft`, `learn_routine`, Hindi `kholo`, `call_info`), `helpers.py` (clipboard & screen-error helpers), `file_finder.py` (scoped roots & safe extensions), `PermissionGuard` (Risk Tiers 0–3), SSRF-safe URL validation, system metrics, web research |
+| `jarvis/integrations/` | `CrossDeviceSync`, `PluginRegistry`, and `TelegramController` (`telegram.py` — allowlisted chat ID, rate limit, audit log, blocks terminal/delete/screen) |
 | `jarvis/agents/` | `AgentCoordinator` (15 specialist roles with logged dispatch) & `DeveloperAssistant` |
 | `jarvis/vision/` | Privacy-gated screen/camera permission manager & Ollama vision analysis |
 | `jarvis/proactive/` | Configurable battery/CPU/RAM/disk threshold monitor with cooldowns |
@@ -71,13 +72,23 @@ Make sure [Ollama](https://ollama.com/) is running (`qwen2.5:3b` pulled), then:
 ```powershell
 .\run.ps1
 ```
-- Starts the **FastAPI Gateway** on `http://127.0.0.1:8000` (with startup checks for `JARVIS_DATA_DIR`, SQLite, and Ollama).
-- Launches the **Desktop App** (Tkinter) with Dark/Light mode, status orb, voice loop, and **Open Web App** button (opens `http://127.0.0.1:8000/#token=<JARVIS_API_TOKEN>`).
-- For standalone Web UI only: `.venv\Scripts\python.exe jarvis_web.py` (reuses `jarvis.api.gateway.app`, generates a session token if missing, and prints the `#token=` URL).
-- For Voice CLI mode only: `.\run.ps1 --cli`
+- Starts the **FastAPI Gateway + Web UI** on `http://127.0.0.1:8000` (with startup checks for `JARVIS_DATA_DIR`, SQLite, and Ollama).
+- Automatically starts the **Telegram Bot runner** (`scripts/run_telegram.py`) when `TELEGRAM_BOT_TOKEN` and `TELEGRAM_ALLOWED_CHAT_ID` are set in environment variables.
+- Launches the **Desktop App** (Tkinter) with Dark/Light mode, status orb, voice loop, Stop button, Photo/Document upload, and **Open Web App** button (opens `http://127.0.0.1:8000/#token=<JARVIS_API_TOKEN>`).
+- Optional flags: `.\run.ps1 --cli` (Voice CLI mode), `.\run.ps1 --no-telegram` (skip Telegram bot), `.\run.ps1 --check` (health check only).
+- Standalone Web UI only: `.venv\Scripts\python.exe jarvis_web.py` (reuses `jarvis.api.gateway.app`, generates a session token if missing, and prints the `#token=` URL).
+- Standalone Telegram Bot only: `.venv\Scripts\python.exe scripts\run_telegram.py`.
 - All runtime paths resolve from `JARVIS_DATA_DIR` (defaults to the repo root; no hardcoded `D:\JARVIS` paths).
 
-### 3. Run Tests
+### 3. Optional Environment Variables
+```powershell
+[Environment]::SetEnvironmentVariable("JARVIS_DATA_DIR", "C:\Users\<you>\JarvisData", "User")
+[Environment]::SetEnvironmentVariable("JARVIS_BARGE_IN", "1", "User") # Optional hands-free voice barge-in (default: 0)
+[Environment]::SetEnvironmentVariable("TELEGRAM_BOT_TOKEN", "<your_botfather_token>", "User")
+[Environment]::SetEnvironmentVariable("TELEGRAM_ALLOWED_CHAT_ID", "<your_numeric_chat_id>", "User")
+```
+
+### 4. Run Tests
 ```powershell
 .venv\Scripts\python.exe -m pytest tests/ -v
 ```
