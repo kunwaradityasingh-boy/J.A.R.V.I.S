@@ -239,6 +239,8 @@ let voiceEnabled = true;
 let activeController = null;
 let selectedPhotoBase64 = '';
 let selectedPhotoName = '';
+let pollTimer = null;
+let authInvalid = false;
 
 function esc(str) {
   return String(str == null ? '' : str)
@@ -294,7 +296,9 @@ function getApiToken() {
 function promptForToken() {
   const t = (window.prompt('Enter your JARVIS_API_TOKEN:') || '').trim();
   if (!t) return '';
+  authInvalid = false;
   try { sessionStorage.setItem('jarvis-api-token', t); } catch (_) {}
+  if (!pollTimer) pollTimer = setInterval(refreshAllPanels, 15000);
   refreshAllPanels();
   return t;
 }
@@ -385,10 +389,23 @@ function speakText(text) {
 
 async function apiGet(path) {
   const token = getApiToken();
-  if (!token) return null;
+  if (!token || authInvalid) return null;
   const res = await fetch(path, { headers: { 'Authorization': 'Bearer ' + token } });
+  if (res.status === 401 || res.status === 403) {
+    authInvalid = true;
+    try { sessionStorage.removeItem('jarvis-api-token'); } catch (_) {}
+    document.getElementById('modelStatus').textContent = 'Auth expired — Settings';
+    if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }
+    return null;
+  }
   if (!res.ok) return null;
   return await res.json();
+}
+
+function promptForTokenAndResume() {
+  authInvalid = false;
+  const t = promptForToken();
+  if (t && !pollTimer) pollTimer = setInterval(refreshAllPanels, 15000);
 }
 
 async function refreshAllPanels() {
@@ -537,7 +554,7 @@ function startMic() {
 }
 
 refreshAllPanels();
-setInterval(refreshAllPanels, 15000);
+pollTimer = setInterval(refreshAllPanels, 15000);
 </script>
 </body>
 </html>"""

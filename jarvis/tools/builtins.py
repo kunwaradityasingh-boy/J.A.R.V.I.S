@@ -61,6 +61,15 @@ _DEVANAGARI_COMMAND_MAP = (
     ("फाइल", "file"),
     ("ढूंढो", "find"),
     ("ड्राफ्ट", "draft"),
+    ("गाना", "song"),
+    ("बजाओ", "play"),
+    ("चलाओ", "play"),
+    ("लिखो", "write"),
+    ("नोट्स", "notes"),
+    ("नोट", "note"),
+    ("अलार्म", "alarm"),
+    ("याद", "remind"),
+    ("जोड़ो", "add"),
 )
 
 _ACTIVE_WINDOW_RE = re.compile(
@@ -263,8 +272,29 @@ def register_builtin_tools(
         return "Decreasing the volume, Aditya Sir."
 
     def _play_youtube(query: str) -> str:
-        encoded = urllib.parse.quote_plus(query)
-        return _open_url_safe(f"https://www.youtube.com/results?search_query={encoded}")
+        clean_q = re.sub(r"\s+", " ", query).strip()
+        encoded = urllib.parse.quote_plus(clean_q)
+        search_url = f"https://www.youtube.com/results?search_query={encoded}"
+        target_url = search_url
+        # Resolve first matching YouTube video ID so the song plays immediately instead of only opening search results.
+        try:
+            import requests
+
+            resp = requests.get(
+                search_url,
+                headers={"User-Agent": "Mozilla/5.0"},
+                timeout=4,
+            )
+            if resp.ok:
+                m = re.search(r'"videoId":"([a-zA-Z0-9_-]{11})"', resp.text)
+                if m:
+                    target_url = f"https://www.youtube.com/watch?v={m.group(1)}"
+        except Exception:
+            pass
+        _open_url_safe(target_url)
+        if "watch?v=" in target_url:
+            return f"Playing '{clean_q}' on YouTube, Aditya Sir."
+        return f"Opened YouTube search for '{clean_q}', Aditya Sir."
 
     def _run_routine(routine_name: str) -> str:
         apps = active_routines.get(routine_name.lower().strip(), [])
@@ -487,22 +517,60 @@ def parse_direct_command(
     ) and not re.search(r"\b(how to|how do|kaise|kya hai|explain)\b", cmd):
         return "unsupported_action", {"action": "send a message"}
 
-    if re.search(r"\b(open youtube)\b", cmd):
-        return "open_url", {"url": "https://www.youtube.com"}
-    if re.search(r"\b(open google)\b", cmd):
-        return "open_url", {"url": "https://www.google.com"}
-    if re.search(r"\b(open whatsapp|whatsapp)\b", cmd) and re.search(r"\b(open|bhejo|send|message)\b", cmd):
-        return "open_url", {"url": "https://web.whatsapp.com"}
+    # Hindi/Hinglish reversed order BEFORE generic "play <q>" so
+    # "Apna Bana Le song play karo" doesn't capture "karo" as the song name!
+    yt_rev_match = re.match(
+        r"^(.+?)\s+(?:song\s+)?(?:play\s+karo|play\s+kar|bajao|chalao)$",
+        cmd,
+    )
+    if yt_rev_match:
+        q = yt_rev_match.group(1).strip()
+        q = re.sub(r"^(?:open\s+youtube[\s,]+|youtube\s+(?:par|pe)\s+)", "", q, flags=re.I).strip()
+        if q:
+            return "play_youtube", {"query": q}
 
+    # Check YouTube play commands BEFORE generic "open youtube" so
+    # "open youtube, play Malang" actually plays the song instead of just opening YouTube!
+    yt_play_match = re.search(
+        r"(?:open\s+youtube[\s,]+(?:and\s+)?|youtube\s+(?:par|pe|mein|on)\s+)?play\s+(.+)",
+        cmd,
+    )
     if (
-        re.match(r"^play\s+", cmd)
+        yt_play_match
         and not re.search(r"\b(play music|play media)\b", cmd)
-        and not re.match(r"^play\s+(?:a\s+role|a\s+part)\b", cmd)
+        and not re.match(r"^(?:open\s+youtube[\s,]+(?:and\s+)?)?play\s+(?:a\s+role|a\s+part)\b", cmd)
     ):
-        query = re.sub(r"^play\s+", "", text, flags=re.I)
-        query = re.sub(r"\s+on\s+youtube$", "", query, flags=re.I).strip()
-        if query:
-            return "play_youtube", {"query": query}
+        raw_q = yt_play_match.group(1).strip()
+        raw_q = re.sub(r"\s+on\s+youtube$", "", raw_q, flags=re.I).strip()
+        raw_q = re.sub(r"\s+youtube\s+(?:par|pe)$", "", raw_q, flags=re.I).strip()
+        if raw_q:
+            return "play_youtube", {"query": raw_q}
+
+    # Common websites (safe allowlisted HTTPS URLs)
+    _SITE_MAP = (
+        ("open github", "https://github.com"),
+        ("github kholo", "https://github.com"),
+        ("open gmail", "https://mail.google.com"),
+        ("gmail kholo", "https://mail.google.com"),
+        ("open instagram", "https://www.instagram.com"),
+        ("instagram kholo", "https://www.instagram.com"),
+        ("open spotify", "https://open.spotify.com"),
+        ("spotify kholo", "https://open.spotify.com"),
+        ("open chatgpt", "https://chatgpt.com"),
+        ("chatgpt kholo", "https://chatgpt.com"),
+        ("open maps", "https://maps.google.com"),
+        ("maps kholo", "https://maps.google.com"),
+    )
+    for phrase, site_url in _SITE_MAP:
+        if phrase in cmd:
+            return "open_url", {"url": site_url}
+
+    if re.search(r"\b(open youtube|youtube kholo)\b", cmd):
+        return "open_url", {"url": "https://www.youtube.com"}
+    if re.search(r"\b(open google|google kholo)\b", cmd):
+        return "open_url", {"url": "https://www.google.com"}
+    if re.search(r"\b(open whatsapp|whatsapp)\b", cmd) and re.search(r"\b(open|kholo|bhejo|send|message)\b", cmd):
+        return "open_url", {"url": "https://web.whatsapp.com"}
 
     if re.search(r"\b(pause music|play music|pause media|resume media)\b", cmd):
         return "media_control", {"action": "play_pause"}
@@ -518,8 +586,12 @@ def parse_direct_command(
     if re.search(r"\b(volume down|decrease volume|awaaz kam)\b", cmd):
         return "volume_control", {"action": "down"}
 
-    note_match = re.match(r"^(?:note save|save note|remember that|note)\s+(.+)", text, re.IGNORECASE)
-    if note_match:
+    note_match = re.match(
+        r"^(?:add\s+note|write\s+note|note\s+save|save\s+note|remember\s+that|note\s+(?:mein|me)\s+(?:likho|add\s+karo|write)|notes?\s+(?:likho|add\s+karo)|note)(?:\s*[:,-]\s*|\s+)(.+)",
+        norm_text,
+        re.IGNORECASE,
+    )
+    if note_match and note_match.group(1).strip().lower() not in ("list", "show", "read", "dikhao"):
         return "add_note", {"text": note_match.group(1).strip()}
 
     if re.search(r"\b(good morning|suprabhat|daily briefing)\b", cmd):
@@ -538,8 +610,12 @@ def parse_direct_command(
         tid = int(cancel_todo.group(1) or cancel_todo.group(2))
         return "cancel_todo", {"todo_id": tid}
 
-    todo_match = re.match(r"^(?:add todo|todo add|add task|task add|todo)\s+(.+)", norm_text, re.IGNORECASE)
-    if todo_match and todo_match.group(1).strip().lower() not in ("list", "show"):
+    todo_match = re.match(
+        r"^(?:add\s+to[- ]?do|to[- ]?do\s+add|to[- ]?do\s+(?:mein|me)\s+(?:add\s+karo|likho|add)|add\s+task|task\s+add|to[- ]?do)(?:\s*[:,-]\s*|\s+)(.+)",
+        norm_text,
+        re.IGNORECASE,
+    )
+    if todo_match and todo_match.group(1).strip().lower() not in ("list", "show", "dikhao"):
         return "add_todo", {"title": todo_match.group(1).strip()}
 
     if re.search(r"\b(list todos|my todos|show todos|todo list|my tasks|show tasks|list tasks)\b", cmd):
@@ -549,7 +625,7 @@ def parse_direct_command(
         return "get_notes", {}
 
     rem_match = re.search(r"\b(\d+)\s*(minute|min|second|sec|hour|hr|ghante)s?\b", cmd)
-    if re.search(r"\b(remind|reminder|yaad)\b", cmd) and rem_match:
+    if re.search(r"\b(remind|reminder|alarm|yaad)\b", cmd) and rem_match:
         amount = int(rem_match.group(1))
         unit = rem_match.group(2)
         delay = (
@@ -557,6 +633,22 @@ def parse_direct_command(
             if unit.startswith(("hour", "hr", "ghante"))
             else (amount * 60 if unit.startswith("min") else amount)
         )
+        return "schedule_reminder", {"delay_seconds": delay, "message": text}
+
+    # Exact clock time alarm/reminder: e.g. "set alarm for 7:30 am" / "alarm lagao 6 pm"
+    clock_match = re.search(r"\b(\d{1,2})(?::(\d{2}))?\s*(am|pm)\b", cmd)
+    if re.search(r"\b(remind|reminder|alarm)\b", cmd) and clock_match:
+        from datetime import timedelta
+
+        hour = int(clock_match.group(1)) % 12
+        minute = int(clock_match.group(2) or 0)
+        if clock_match.group(3) == "pm":
+            hour += 12
+        now = datetime.now()
+        target = now.replace(hour=hour, minute=minute, second=0, microsecond=0)
+        if target <= now:
+            target += timedelta(days=1)
+        delay = max(1, int((target - now).total_seconds()))
         return "schedule_reminder", {"delay_seconds": delay, "message": text}
 
     if re.search(r"\b(what(?:'s| is)?\s+(?:the\s+)?time|current time|tell me the time|time kya|time batao)\b", cmd):

@@ -12,7 +12,35 @@ from pathlib import Path
 ROOT_DIR = Path(__file__).resolve().parents[1]
 
 
+def _load_windows_user_env_fallback(*names: str) -> None:
+    """Load missing User environment variables from Windows registry for already-open terminals."""
+    if sys.platform != "win32":
+        return
+    try:
+        import winreg
+
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Environment") as key:
+            for name in names:
+                if os.environ.get(name, "").strip():
+                    continue
+                try:
+                    val, _ = winreg.QueryValueEx(key, name)
+                    if isinstance(val, str) and val.strip():
+                        os.environ[name] = val.strip()
+                except FileNotFoundError:
+                    continue
+    except Exception:
+        pass
+
+
 def main() -> int:
+    _load_windows_user_env_fallback(
+        "JARVIS_DATA_DIR",
+        "JARVIS_BARGE_IN",
+        "JARVIS_LLM_TOOLS",
+        "TELEGRAM_BOT_TOKEN",
+        "TELEGRAM_ALLOWED_CHAT_ID",
+    )
     parser = argparse.ArgumentParser(description="Launch J.A.R.V.I.S. with a single command.")
     parser.add_argument("--cli", action="store_true", help="Launch Voice CLI instead of Desktop GUI.")
     parser.add_argument("--no-telegram", action="store_true", help="Skip starting the Telegram bot runner.")
