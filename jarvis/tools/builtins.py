@@ -49,6 +49,18 @@ _DEVANAGARI_COMMAND_MAP = (
     ("हटाओ", "cancel"),
     ("दिखाओ", "show"),
     ("लिस्ट", "list"),
+    ("स्क्रीन", "screen"),
+    ("एरर", "error"),
+    ("समझाओ", "samjhao"),
+    ("अनुवाद", "translate"),
+    ("सारांश", "summarise"),
+    ("क्विज़", "quiz"),
+    ("क्विज", "quiz"),
+    ("शुरू", "start"),
+    ("बंद", "stop"),
+    ("फाइल", "file"),
+    ("ढूंढो", "find"),
+    ("ड्राफ्ट", "draft"),
 )
 
 _ACTIVE_WINDOW_RE = re.compile(
@@ -304,6 +316,38 @@ def register_builtin_tools(
         except Exception as exc:
             return f"Unable to capture screen right now, Aditya Sir: {exc}"
 
+    def _find_files(query: str) -> str:
+        from jarvis.core.config import get_config
+        from jarvis.tools.file_finder import default_search_roots, find_safe_files
+
+        roots = default_search_roots(get_config().docs_dir)
+        matches = find_safe_files(query, roots)
+        if not matches:
+            return f"No matching safe document or image found for '{query}', Aditya Sir."
+        if len(matches) == 1:
+            return f"Found 1 file, Aditya Sir: {matches[0]}"
+        listing = "\n".join(f"{i}. {p.name} ({p.parent.name})" for i, p in enumerate(matches, start=1))
+        return (
+            f"I found {len(matches)} matching files, Aditya Sir. Which one should I open?\n{listing}"
+        )
+
+    def _open_safe_file(path: str) -> str:
+        from jarvis.core.config import get_config
+        from jarvis.tools.file_finder import default_search_roots, open_safe_file
+
+        roots = default_search_roots(get_config().docs_dir)
+        return open_safe_file(path, roots)
+
+    def _whatsapp_draft(message: str, phone: str = "") -> str:
+        from jarvis.tools.file_finder import build_whatsapp_draft_url
+
+        url = build_whatsapp_draft_url(message, phone=phone)
+        webbrowser.open(url)
+        return (
+            "WhatsApp draft opened, Aditya Sir. Please review and press Send yourself — "
+            "I never send messages automatically."
+        )
+
     def _call_info() -> str:
         return (
             "Calling is not available on this PC yet, Aditya Sir. "
@@ -359,6 +403,9 @@ def register_builtin_tools(
     )
     registry.register("open_url", RiskTier.CONTROLLED_SYSTEM, _open_url_safe, "Open an SSRF-validated URL.")
     registry.register("analyze_screen", RiskTier.CONTROLLED_SYSTEM, _analyze_screen, "Capture and analyze the screen.")
+    registry.register("find_files", RiskTier.READ_ONLY, _find_files, "Search safe files in Documents, Downloads, and docs.")
+    registry.register("open_safe_file", RiskTier.CONTROLLED_SYSTEM, _open_safe_file, "Open a safe document or image from allowed folders.")
+    registry.register("whatsapp_draft", RiskTier.SAFE_MUTATE, _whatsapp_draft, "Open a pre-filled WhatsApp draft without auto-sending.")
     registry.register("run_routine", RiskTier.CONTROLLED_SYSTEM, _run_routine, "Run an allowlisted routine.")
     registry.register("learn_routine", RiskTier.CONTROLLED_SYSTEM, _learn_routine, "Save an allowlisted routine.")
 
@@ -397,8 +444,32 @@ def parse_direct_command(
     ):
         return "get_system_health", {}
 
+    from jarvis.tools.helpers import build_screen_error_question, is_screen_error_query
+
+    if is_screen_error_query(text):
+        return "analyze_screen", {"question": build_screen_error_question()}
+
     if re.search(r"\b(take a screenshot|screenshot|what(?:'s| is) on my screen|error on my screen)\b", cmd):
         return "analyze_screen", {"question": text}
+
+    wa_draft = re.match(
+        r"^(?:whatsapp\s+draft|draft\s+whatsapp)\s+(?:to\s+(\+?\d{7,15})\s*[:,-]?\s*)?(.+)",
+        norm_text,
+        re.IGNORECASE,
+    )
+    if wa_draft:
+        phone = (wa_draft.group(1) or "").strip()
+        msg = wa_draft.group(2).strip()
+        if msg:
+            return "whatsapp_draft", {"message": msg, "phone": phone}
+
+    find_file_match = re.match(
+        r"^(?:find\s+file|search\s+file|file\s+find)\s+(.+)",
+        norm_text,
+        re.IGNORECASE,
+    )
+    if find_file_match:
+        return "find_files", {"query": find_file_match.group(1).strip()}
 
     if re.search(r"\b(call lagao|phone lagao|call karo|dial)\b", cmd):
         return "call_info", {}

@@ -9,10 +9,21 @@ from typing import Any, Callable, Iterator
 from jarvis.brain import Intent, IntentRouter, build_system_prompt, detect_language
 from jarvis.brain.llm import OllamaClient
 from jarvis.brain.planner import parse_structured_plan
+from jarvis.brain.tool_calling import (
+    execute_llm_tool_call,
+    list_safe_llm_tools,
+    parse_llm_tool_call,
+)
 from jarvis.core.config import JarvisConfig, get_config
 from jarvis.core.exceptions import LLMConnectionError, PermissionDeniedError
 from jarvis.memory import LocalRAGv2, MemoryStore
-from jarvis.tools.builtins import parse_direct_command, register_builtin_tools
+from jarvis.memory.quiz import ExamQuizSession
+from jarvis.tools.builtins import (
+    normalize_devanagari_command,
+    parse_direct_command,
+    register_builtin_tools,
+)
+from jarvis.tools.helpers import build_clipboard_prompt, detect_clipboard_action
 from jarvis.tools.registry import ToolRegistry
 
 
@@ -30,6 +41,14 @@ class OrchestratorResponse:
 _RAG_TRIGGER_WORDS = ("doc", "file", "architecture", "prd", "srs", "project", "spec")
 _STUDY_MODE_RE = re.compile(
     r"\b(study mode|from my notes|according to my notes|mere notes se|search my notes)\b",
+    re.IGNORECASE,
+)
+_QUIZ_START_RE = re.compile(
+    r"\b(start quiz|quiz mode|exam quiz|take a quiz|quiz start)\b",
+    re.IGNORECASE,
+)
+_QUIZ_STOP_RE = re.compile(
+    r"\b(stop quiz|quit quiz|end quiz|quiz stop|quiz band)\b",
     re.IGNORECASE,
 )
 
@@ -67,6 +86,7 @@ class JarvisOrchestrator:
             )
         self.router = router or IntentRouter()
         self.llm = llm or OllamaClient(host=self.config.ollama_host)
+        self.quiz = ExamQuizSession(self.rag)
 
     def _run_direct_tool(
         self, text: str, *, device_id: str, confirmed: bool
@@ -173,6 +193,67 @@ class JarvisOrchestrator:
             pass
         return f"From your notes ({citations}):\n{chunks[0].text[:400]}"
 
+    def try_llm_tool_call(
+        self,
+        text: str,
+        *,
+        device_id: str = "pc-local",
+        confirmed: bool = False,
+    ) -> tuple[str, str] | None:
+        """Let Ollama pick a safe registered tool using ONLY user text (never untrusted context)."""
+        allowed = list_safe_llm_tools(self.registry)
+        if not allowed:
+            return None
+        tool_list = ", ".join(sorted(allowed))
+        prompt = (
+            "Choose at most one registered tool to satisfy the user request. "
+            f"Allowed tools: {tool_list}. "
+            'Return ONLY JSON: {"tool": "<name>", "args": {...}} or {"tool": null}.\n'
+            f"User request: {text}"
+        )
+        try:
+            raw = self.llm.chat(
+                model=self.config.ollama_model,
+                messages=[{"role": "user", "content": prompt}],
+            )
+        except LLMConnectionError:
+            return None
+        call = parse_llm_tool_call(raw, allowed)
+        if call is None:
+            return None
+        try:
+            out = execute_llm_tool_call(
+                call, self.registry, device_id=device_id, confirmed=confirmed
+            )
+            return call.tool_name, out
+        except (PermissionDeniedError, KeyError, TypeError) as exc:
+            return call.tool_name, f"Action blocked for safety, Aditya Sir: {exc}"
+
+    def _handle_clipboard_helper(
+        self, text: str, action: str, session_id: str, lang: str, context: str
+    ) -> str:
+        """Run explain/translate/summarize strictly over untrusted clipboard context."""
+        if not context.strip() or "clipboard is empty" in context.lower():
+            return "Your clipboard is empty, Aditya Sir. Please copy some text first."
+        instruction = build_clipboard_prompt(action)
+        messages = self._build_messages(f"{instruction}\n\nUser request: {text}", session_id, lang, context=context)
+        try:
+            return self.llm.chat(model=self.config.ollama_model, messages=messages) or "I am ready, Aditya Sir."
+        except LLMConnectionError:
+            return f"[{self.config.ollama_model} | {lang}] Local LLM is offline right now, Aditya Sir."
+
+    def _handle_quiz_turn(self, text: str) -> str | None:
+        norm = normalize_devanagari_command(text).lower().strip()
+        if _QUIZ_STOP_RE.search(norm):
+            return self.quiz.stop()
+        if self.quiz.active:
+            return self.quiz.submit_answer(norm)
+        if _QUIZ_START_RE.search(norm):
+            m = re.search(r"\b(?:on|about|from)\s+(.+)", text, re.IGNORECASE)
+            topic = m.group(1).strip() if m else ""
+            return self.quiz.start(topic)
+        return None
+
     def handle_text(
         self,
         text: str,
@@ -181,6 +262,7 @@ class JarvisOrchestrator:
         device_id: str = "pc-local",
         confirmed: bool = False,
         context: str = "",
+        use_llm_tool_calling: bool = False,
     ) -> OrchestratorResponse:
         """Process user text through language detection, routing, tools, memory, RAG, and LLM.
 
@@ -195,6 +277,21 @@ class JarvisOrchestrator:
             reply = "Goodbye, Aditya Sir. Shutting down."
             self.memory.save_message(session_id, "assistant", reply, lang=lang)
             return OrchestratorResponse(text=reply, lang=lang, intent=decision.intent, model=decision.model)
+
+        quiz_reply = self._handle_quiz_turn(text)
+        if quiz_reply is not None:
+            self.memory.save_message(session_id, "assistant", quiz_reply, lang=lang)
+            return OrchestratorResponse(
+                text=quiz_reply, lang=lang, intent=Intent.DIRECT_TOOL, model=decision.model, tool_used="exam_quiz"
+            )
+
+        clip_action = detect_clipboard_action(text)
+        if clip_action is not None:
+            reply = self._handle_clipboard_helper(text, clip_action, session_id, lang, context)
+            self.memory.save_message(session_id, "assistant", reply, lang=lang)
+            return OrchestratorResponse(
+                text=reply, lang=lang, intent=Intent.CHAT, model=decision.model
+            )
 
         if decision.intent != Intent.AGENT_PLAN and is_study_query(text):
             reply = self.study_qa(text, lang=lang)
@@ -218,6 +315,15 @@ class JarvisOrchestrator:
                 self.memory.save_message(session_id, "assistant", plan_reply, lang=lang)
                 return OrchestratorResponse(
                     text=plan_reply, lang=lang, intent=decision.intent, model=decision.model, tool_used="agent_plan"
+                )
+
+        if use_llm_tool_calling and decision.intent == Intent.CHAT:
+            llm_tool = self.try_llm_tool_call(text, device_id=device_id, confirmed=confirmed)
+            if llm_tool is not None:
+                tool_name, reply = llm_tool
+                self.memory.save_message(session_id, "assistant", reply, lang=lang)
+                return OrchestratorResponse(
+                    text=reply, lang=lang, intent=Intent.DIRECT_TOOL, model=decision.model, tool_used=tool_name
                 )
 
         messages = self._build_messages(text, session_id, lang, context=context)
@@ -245,6 +351,19 @@ class JarvisOrchestrator:
 
         if decision.intent == Intent.EXIT:
             reply = "Goodbye, Aditya Sir. Shutting down."
+            self.memory.save_message(session_id, "assistant", reply, lang=lang)
+            yield reply
+            return
+
+        quiz_reply = self._handle_quiz_turn(text)
+        if quiz_reply is not None:
+            self.memory.save_message(session_id, "assistant", quiz_reply, lang=lang)
+            yield quiz_reply
+            return
+
+        clip_action = detect_clipboard_action(text)
+        if clip_action is not None:
+            reply = self._handle_clipboard_helper(text, clip_action, session_id, lang, context)
             self.memory.save_message(session_id, "assistant", reply, lang=lang)
             yield reply
             return
