@@ -56,14 +56,18 @@ PRE_ROLL_CHUNKS = 5  # Keep ~0.5s before speech starts so first word isn't clipp
 WAKE_WORDS = ("jarvis", "jarves", "jarvish", "jervis", "जार्विस", "जार्विश")
 WAKE_MAX_SECONDS = 3.0
 WAKE_SILENCE_TIMEOUT_SEC = 0.6
+from jarvis.core.config import get_config
+
+_CFG = get_config()
+
 # Whisper configuration
-WHISPER_MODEL_SIZE = "small"
-WHISPER_MODEL_DIR = r"D:\JARVIS\models\whisper-small"
+WHISPER_MODEL_SIZE = _CFG.whisper_model_size
+WHISPER_MODEL_DIR = str(_CFG.models_dir / f"whisper-{_CFG.whisper_model_size}")
 
 # Ollama configuration
-OLLAMA_CHAT_URL = "http://127.0.0.1:11434/api/chat"
-OLLAMA_MODEL = "qwen2.5:3b"
-MAX_HISTORY_MESSAGES = 20  # 10 user + 10 assistant turns
+OLLAMA_CHAT_URL = f"{_CFG.ollama_host}/api/chat"
+OLLAMA_MODEL = _CFG.ollama_model
+MAX_HISTORY_MESSAGES = _CFG.max_history_messages  # 10 user + 10 assistant turns
 
 SYSTEM_PROMPT = (
     "You are JARVIS, the personal AI assistant created and owned exclusively by Kunwar Aditya Singh (nickname: Aditya). "

@@ -14,7 +14,7 @@
   <img src="https://img.shields.io/badge/Python-3.11%2B-35D6F2?logo=python&logoColor=white" alt="Python 3.11+" />
   <img src="https://img.shields.io/badge/Platform-Windows%2011-0078D4?logo=windows&logoColor=white" alt="Windows 11" />
   <img src="https://img.shields.io/badge/LLM-Ollama%20Local-8275FF" alt="Ollama Local" />
-  <img src="https://img.shields.io/badge/Tests-35%20Passing-35C98A" alt="Tests Passing" />
+  <img src="https://img.shields.io/badge/Tests-50%20Passing-35C98A" alt="Tests Passing" />
   <img src="https://img.shields.io/badge/License-MIT-F4F7FC" alt="MIT License" />
 </p>
 
@@ -49,8 +49,8 @@ flowchart LR
 | `jarvis/vision/` | Privacy-gated screen/camera permission manager & Ollama vision analysis |
 | `jarvis/proactive/` | Configurable battery/CPU/RAM/disk threshold monitor with cooldowns |
 | `jarvis/security/` | Device pairing, hashed tokens, RBAC, sliding-window `RateLimiter`, `EmergencyStop` |
-| `jarvis/api/` | Authenticated FastAPI gateway (`/health`, `/api/v1/chat`, `/favicon.ico`) |
-| `apps/` | React + TypeScript Web UI (`apps/web`), PySide6 Desktop HUD (`apps/desktop`), Kotlin Android companion (`apps/android`) |
+| `jarvis/api/` | Authenticated FastAPI gateway (`GET /` serves the shared HTML Web UI, `GET /api/v1/info`, `GET /health`, `POST /api/v1/chat`, `POST /api/v1/ask_stream`, `/favicon.ico`) |
+| `apps/` | **Scaffolds only** (not yet full apps): React + TypeScript (`apps/web`), PySide6 (`apps/desktop`), Kotlin Android (`apps/android`) |
 
 ---
 
@@ -71,9 +71,10 @@ Make sure [Ollama](https://ollama.com/) is running (`qwen2.5:3b` pulled), then:
 ```powershell
 .\run.ps1
 ```
-- Starts the **FastAPI Gateway** on `http://127.0.0.1:8000` (with startup checks for config, SQLite, and Ollama).
-- Launches the **Desktop App** with Dark/Light mode, status orb, voice loop, and **Open Web App** button.
+- Starts the **FastAPI Gateway** on `http://127.0.0.1:8000` (with startup checks for `JARVIS_DATA_DIR`, SQLite, and Ollama).
+- Launches the **Desktop App** (Tkinter) with Dark/Light mode, status orb, voice loop, and **Open Web App** button (opens `http://127.0.0.1:8000/#token=<JARVIS_API_TOKEN>`).
 - For Voice CLI mode only: `.\run.ps1 --cli`
+- All runtime paths resolve from `JARVIS_DATA_DIR` (defaults to the repo root; no hardcoded `D:\JARVIS` paths).
 
 ### 3. Run Tests
 ```powershell

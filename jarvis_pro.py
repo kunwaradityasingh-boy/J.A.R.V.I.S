@@ -7,10 +7,19 @@ import time
 import webbrowser
 import psutil
 import requests
-import win32gui
+try:
+    import win32gui
+except ImportError:
+    win32gui = None
 
-DOCS_DIR = r"D:\JARVIS\docs"
-OLLAMA_CHAT_URL = "http://127.0.0.1:11434/api/chat"
+from jarvis.core.config import get_config
+from jarvis.core.exceptions import PermissionDeniedError
+from jarvis.tools.permissions import PermissionGuard, validate_https_url
+
+_CFG = get_config()
+DOCS_DIR = str(_CFG.docs_dir)
+OLLAMA_CHAT_URL = f"{_CFG.ollama_host}/api/chat"
+_GUARD = PermissionGuard()
 
 
 def get_active_window_title():
@@ -80,16 +89,19 @@ class LocalRAG:
         return "\n\n".join(f"[{fn}]\n{ch}" for _, fn, ch in scored[:top_k])
 
 
-def save_routine(name, apps, routines_dict, path=r"D:\JARVIS\commands.json"):
-    """Save a new voice macro routine to commands.json."""
-    routines_dict[name.lower().strip()] = apps
-    with open(path, "w", encoding="utf-8") as f:
+def save_routine(name, apps, routines_dict, path=None):
+    """Save a validated voice macro routine to commands.json."""
+    target_path = path or str(get_config().routines_path)
+    validated_apps = [_GUARD.validate_app(app) for app in apps]
+    routines_dict[name.lower().strip()] = validated_apps
+    with open(target_path, "w", encoding="utf-8") as f:
         json.dump(routines_dict, f, indent=2)
-    return f"Learned new routine '{name}' with {', '.join(apps)}, Sir."
+    return f"Learned new routine '{name}' with {', '.join(validated_apps)}, Sir."
 
 
 def run_agent_task(goal, model, memory=None, search_fn=None):
-    """Multi-step autonomous agent: plans JSON actions and executes them."""
+    """Multi-step autonomous agent: plans JSON actions and executes them safely."""
+    cfg = get_config()
     plan_prompt = (
         "Break this user request into a JSON array of steps. "
         "Allowed actions: "
@@ -101,7 +113,7 @@ def run_agent_task(goal, model, memory=None, search_fn=None):
         f"Request: {goal}"
     )
     resp = requests.post(
-        OLLAMA_CHAT_URL,
+        f"{cfg.ollama_host}/api/chat",
         json={"model": model, "messages": [{"role": "user", "content": plan_prompt}], "stream": False},
         timeout=60,
     )
@@ -112,7 +124,9 @@ def run_agent_task(goal, model, memory=None, search_fn=None):
         return None
     steps = json.loads(match.group(0))
     results = []
-    for step in steps[:5]:
+    for step in steps[: cfg.max_agent_steps]:
+        if not isinstance(step, dict):
+            continue
         act = step.get("action")
         if act == "search" and search_fn:
             res = search_fn(step.get("query", ""))
@@ -121,9 +135,19 @@ def run_agent_task(goal, model, memory=None, search_fn=None):
             memory.add_note(step.get("text", ""))
             results.append(f"Saved note: {step.get('text')}")
         elif act == "open_url":
-            webbrowser.open(step.get("url", "https://www.google.com"))
-            results.append(f"Opened {step.get('url')}")
+            try:
+                safe_url = validate_https_url(step.get("url", ""))
+                webbrowser.open(safe_url)
+                results.append(f"Opened {safe_url}")
+            except PermissionDeniedError as exc:
+                results.append(f"Blocked URL: {exc}")
         elif act == "open_app":
-            subprocess.Popen(["cmd", "/c", "start", "", step.get("app", "")], shell=False)
-            results.append(f"Launched {step.get('app')}")
+            try:
+                safe_app = _GUARD.validate_app(step.get("app", ""))
+                subprocess.Popen(["cmd", "/c", "start", "", safe_app], shell=False)
+                results.append(f"Launched {safe_app}")
+            except PermissionDeniedError as exc:
+                results.append(f"Blocked app: {exc}")
+        else:
+            results.append(f"Rejected unknown action: {act!r}")
     return "Completed multi-step task, Sir: " + "; ".join(results) if results else None

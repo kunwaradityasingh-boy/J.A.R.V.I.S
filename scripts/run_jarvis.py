@@ -27,6 +27,8 @@ def main() -> int:
     import requests
 
     cfg = get_config()
+    if not os.environ.get("JARVIS_DATA_DIR") and Path(r"D:\JARVIS").exists() and cfg.data_dir != Path(r"D:\JARVIS").resolve():
+        print(f"[INFO] Using data dir {cfg.data_dir}. Set JARVIS_DATA_DIR=D:\\JARVIS to use legacy data.")
     cfg.ensure_directories()
     store = MemoryStore(cfg.db_path)
     store.close()

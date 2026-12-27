@@ -13,12 +13,20 @@ from datetime import datetime
 import psutil
 import pystray
 import requests
-import win32clipboard
+try:
+    import win32clipboard
+except ImportError:
+    win32clipboard = None
 from PIL import Image, ImageDraw, ImageGrab
 
-DB_PATH = r"D:\JARVIS\jarvis_memory.db"
-OLLAMA_CHAT_URL = "http://127.0.0.1:11434/api/chat"
-OLLAMA_VISION_MODEL = "llava"
+from jarvis.core.config import get_config
+from jarvis.tools.permissions import PermissionGuard
+
+_CFG = get_config()
+_GUARD = PermissionGuard()
+DB_PATH = str(_CFG.db_path)
+OLLAMA_CHAT_URL = f"{_CFG.ollama_host}/api/chat"
+OLLAMA_VISION_MODEL = _CFG.ollama_vision_model
 
 
 class MemoryDB:
@@ -71,7 +79,8 @@ class MemoryDB:
 
 def get_weather(city=""):
     """Fetch live weather summary from wttr.in."""
-    url = f"https://wttr.in/{city}?format=%l:+%C,+%t,+Humidity+%h,+Wind+%w"
+    safe_city = urllib.parse.quote(city.strip(), safe="")
+    url = f"https://wttr.in/{safe_city}?format=%l:+%C,+%t,+Humidity+%h,+Wind+%w"
     resp = requests.get(url, timeout=10)
     resp.raise_for_status()
     return resp.text.strip()
@@ -192,7 +201,7 @@ class JarvisHUD:
         root.mainloop()
 
 
-ROUTINES_PATH = r"D:\JARVIS\commands.json"
+ROUTINES_PATH = str(_CFG.routines_path)
 
 
 def get_system_health():
@@ -235,11 +244,14 @@ def load_or_create_routines(path=ROUTINES_PATH):
 
 
 def run_routine(name, routines):
-    """Execute apps/commands defined for a named routine."""
+    """Execute allowlisted apps/commands defined for a named routine."""
     apps = routines.get(name, [])
+    launched = []
     for app in apps:
-        subprocess.Popen(["cmd", "/c", "start", "", app], shell=False)
-    return f"Activating {name}, Sir."
+        safe_app = _GUARD.validate_app(app)
+        subprocess.Popen(["cmd", "/c", "start", "", safe_app], shell=False)
+        launched.append(safe_app)
+    return f"Activating {name} ({', '.join(launched)}), Sir." if launched else f"Routine '{name}' is empty, Sir."
 
 
 def play_youtube(query):

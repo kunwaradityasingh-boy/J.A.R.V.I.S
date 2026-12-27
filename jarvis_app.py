@@ -5,8 +5,10 @@ import webbrowser
 from collections import deque
 from tkinter import scrolledtext
 import importlib.util
+import os
 from pathlib import Path
 from faster_whisper import WhisperModel
+from jarvis.api.web_ui import build_web_app_url
 from jarvis_features import MemoryDB, load_or_create_routines
 from jarvis_pro import LocalRAG, get_active_window_title, start_proactive_watcher
 
@@ -87,7 +89,15 @@ class JarvisDesktopApp:
         self.mute_btn.pack(side="right", padx=12, pady=10)
 
         self.web_btn = tk.Button(
-            self.top, text="Open Web App", command=lambda: webbrowser.open("http://127.0.0.1:8000"), relief="flat", padx=12, pady=5, font=("Segoe UI", 9, "bold")
+            self.top,
+            text="Open Web App",
+            command=lambda: webbrowser.open(
+                build_web_app_url("http://127.0.0.1:8000", os.environ.get("JARVIS_API_TOKEN", ""))
+            ),
+            relief="flat",
+            padx=12,
+            pady=5,
+            font=("Segoe UI", 9, "bold"),
         )
         self.web_btn.pack(side="right", padx=(0, 6), pady=10)
 

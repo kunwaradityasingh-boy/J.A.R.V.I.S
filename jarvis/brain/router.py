@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from enum import Enum
 
@@ -42,27 +43,26 @@ class IntentRouter:
     """Classifies user input into EXIT, DIRECT_TOOL, AGENT_PLAN, or CHAT."""
 
     _EXIT_WORDS = {"bye", "goodbye", "exit", "quit", "close"}
-    _AGENT_MARKERS = ("and then", "multi-step", "step by step", "save it in my notes")
-    _TOOL_MARKERS = (
-        "cpu",
-        "ram",
-        "battery",
-        "weather",
-        "mausam",
-        "screenshot",
-        "screen",
-        "note",
-        "remind",
-        "reminder",
-        "open ",
-        "play ",
-        "volume",
-        "mute",
-        "unmute",
-        "search ",
-        "google ",
-        "time",
-        "date",
+    _AGENT_RE = re.compile(
+        r"\b(and then|multi-step|step by step|save it in my notes)\b",
+        re.IGNORECASE,
+    )
+    _TOOL_RE = re.compile(
+        r"\b("
+        r"cpu|ram|battery|system health|system status|"
+        r"weather|mausam|screenshot|"
+        r"save note|note save|remember that|my notes|read notes|show notes|"
+        r"remind|reminder|yaad|"
+        r"open|play|volume|mute|unmute|next track|next song|previous track|previous song|"
+        r"pause music|play music|pause media|resume media|"
+        r"search|google|whatsapp|"
+        r"what time|current time|tell me the time|time kya|time batao|"
+        r"today'?s? date|what date|date kya|aaj ki date|"
+        r"who is your owner|who owns you|who own you|who is the owner|"
+        r"who created you|who made you|who built you|"
+        r"malik kaun|maalik kaun|malik kon|maalik kon|tumh?aa?ra malik|kisne banaya"
+        r")\b",
+        re.IGNORECASE,
     )
 
     def __init__(self, model_router: ModelRouter | None = None):
@@ -71,15 +71,15 @@ class IntentRouter:
     def route(self, text: str) -> RouteDecision:
         """Determine intent and target model for a user message."""
         lowered = text.lower().strip()
-        words = set(lowered.split())
+        words = set(re.findall(r"[a-z]+", lowered))
 
         if words & self._EXIT_WORDS:
             intent = Intent.EXIT
             reason = "exit keyword detected"
-        elif any(marker in lowered for marker in self._AGENT_MARKERS):
+        elif self._AGENT_RE.search(lowered):
             intent = Intent.AGENT_PLAN
             reason = "multi-step marker detected"
-        elif any(marker in lowered for marker in self._TOOL_MARKERS):
+        elif self._TOOL_RE.search(lowered):
             intent = Intent.DIRECT_TOOL
             reason = "direct tool marker detected"
         else:

@@ -1,0 +1,291 @@
+"""Builtin tool registration and word-boundary command parser for J.A.R.V.I.S."""
+
+from __future__ import annotations
+
+import ctypes
+import os
+import re
+import subprocess
+import threading
+import urllib.parse
+import webbrowser
+from datetime import datetime
+from typing import Any, Callable
+
+from jarvis.memory.db import MemoryStore
+from jarvis.tools.permissions import RiskTier, validate_https_url
+from jarvis.tools.registry import ToolRegistry
+from jarvis.tools.system import get_system_metrics, launch_allowlisted_app
+from jarvis.tools.web import get_weather_summary, search_duckduckgo
+
+_APP_ALIASES = {
+    "google chrome": "chrome",
+    "chrome": "chrome",
+    "vs code": "code",
+    "vscode": "code",
+    "code": "code",
+    "notepad": "notepad",
+    "calculator": "calc",
+    "calc": "calc",
+    "explorer": "explorer",
+}
+
+_OWNER_RE = re.compile(
+    r"\b("
+    r"who is your owner|who owns you|who own you|who is the owner|"
+    r"who created you|who made you|who built you|"
+    r"malik kaun|maalik kaun|malik kon|maalik kon|tumh?aa?ra malik|kisne banaya|"
+    r"kaun hai tera malik"
+    r")\b",
+    re.IGNORECASE,
+)
+
+
+def _press_media_key(vk_code: int, repeats: int = 1) -> None:
+    for _ in range(repeats):
+        ctypes.windll.user32.keybd_event(vk_code, 0, 0, 0)
+        ctypes.windll.user32.keybd_event(vk_code, 0, 2, 0)
+
+
+def _open_url_safe(url: str) -> str:
+    safe_url = validate_https_url(url)
+    webbrowser.open(safe_url)
+    return f"Opened {safe_url}, Aditya Sir."
+
+
+def register_builtin_tools(
+    registry: ToolRegistry,
+    memory: MemoryStore,
+    notify_fn: Callable[[str], Any] | None = None,
+    routines: dict[str, list[str]] | None = None,
+) -> ToolRegistry:
+    """Register all standard J.A.R.V.I.S. tools with RiskTier enforcement."""
+    active_routines = routines if routines is not None else {}
+
+    def _owner_info(hinglish: bool = False) -> str:
+        if hinglish:
+            return (
+                "Mere owner aur creator Kunwar Aditya Singh (Aditya Sir) hain. "
+                "Main unhi ka personal AI assistant hoon aur bina unki permission ke koi sensitive kaam nahi karta."
+            )
+        return (
+            "My sole owner, creator, and builder is Kunwar Aditya Singh (Aditya Sir). "
+            "I am his personal AI assistant and never perform sensitive actions without his permission."
+        )
+
+    def _system_health() -> str:
+        m = get_system_metrics()
+        bat_str = ""
+        if m["battery_percent"] is not None:
+            mode = "charging" if m["power_plugged"] else "on battery"
+            bat_str = f", Battery {m['battery_percent']}% ({mode})"
+        return (
+            f"System status, Aditya Sir: CPU is at {m['cpu_percent']}%, "
+            f"RAM usage is {m['ram_percent']}%, Disk {m['disk_percent']}%{bat_str}."
+        )
+
+    def _weather(city: str = "") -> str:
+        try:
+            return get_weather_summary(city)
+        except Exception as err:
+            return f"Unable to fetch weather right now, Aditya Sir: {err}"
+
+    def _search_web(query: str) -> str:
+        results = search_duckduckgo(query)
+        if results:
+            return results[0].snippet
+        encoded = urllib.parse.quote_plus(query)
+        url = validate_https_url(f"https://www.google.com/search?q={encoded}")
+        if hasattr(os, "startfile"):
+            os.startfile(url)
+        else:
+            webbrowser.open(url)
+        return f"Searching Google for {query}, Aditya Sir."
+
+    def _get_notes(limit: int = 5) -> str:
+        notes = memory.get_notes(limit=limit)
+        return (
+            "Your recent notes, Aditya Sir: " + "; ".join(notes)
+            if notes
+            else "You have no saved notes, Aditya Sir."
+        )
+
+    def _add_note(text: str) -> str:
+        memory.add_note(text)
+        return f"Note saved, Aditya Sir: {text}"
+
+    def _schedule_reminder(delay_seconds: int, message: str) -> str:
+        if notify_fn is not None:
+            timer = threading.Timer(delay_seconds, lambda: notify_fn(f"Reminder, Aditya Sir: {message}"))
+            timer.daemon = True
+            timer.start()
+        return f"Reminder set for {delay_seconds} seconds, Aditya Sir."
+
+    def _media_control(action: str) -> str:
+        mapping = {
+            "play_pause": (0xB3, "Toggling media playback, Aditya Sir."),
+            "next": (0xB0, "Skipping to the next track, Aditya Sir."),
+            "prev": (0xB1, "Going back to the previous track, Aditya Sir."),
+        }
+        vk, msg = mapping[action]
+        _press_media_key(vk)
+        return msg
+
+    def _volume_control(action: str) -> str:
+        if action == "mute":
+            _press_media_key(0xAD)
+            return "Toggling audio mute, Aditya Sir."
+        if action == "up":
+            _press_media_key(0xAF, repeats=5)
+            return "Increasing the volume, Aditya Sir."
+        _press_media_key(0xAE, repeats=5)
+        return "Decreasing the volume, Aditya Sir."
+
+    def _play_youtube(query: str) -> str:
+        encoded = urllib.parse.quote_plus(query)
+        return _open_url_safe(f"https://www.youtube.com/results?search_query={encoded}")
+
+    def _run_routine(name: str) -> str:
+        apps = active_routines.get(name.lower().strip(), [])
+        if not apps:
+            return f"Routine '{name}' not found, Aditya Sir."
+        launched = []
+        for app in apps:
+            safe_app = registry.guard.validate_app(app)
+            subprocess.Popen(["cmd", "/c", "start", "", safe_app], shell=False)
+            launched.append(safe_app)
+        return f"Activating {name} ({', '.join(launched)}), Aditya Sir."
+
+    def _run_terminal(command: list[str]) -> str:
+        res = subprocess.run(command, capture_output=True, text=True, check=False, timeout=30)
+        return res.stdout.strip() or res.stderr.strip()
+
+    # Tier 0 — Read-Only
+    registry.register("owner_info", RiskTier.READ_ONLY, _owner_info, "Return owner/creator info.")
+    registry.register("get_system_health", RiskTier.READ_ONLY, _system_health, "CPU/RAM/disk/battery status.")
+    registry.register("get_weather", RiskTier.READ_ONLY, _weather, "Live weather summary.")
+    registry.register("search_web", RiskTier.READ_ONLY, _search_web, "DuckDuckGo instant answer / Google search.")
+    registry.register("get_notes", RiskTier.READ_ONLY, _get_notes, "Read recent notes.")
+    registry.register(
+        "get_time",
+        RiskTier.READ_ONLY,
+        lambda: f"The current time is {datetime.now().strftime('%I:%M %p')}, Aditya Sir.",
+        "Current local time.",
+    )
+    registry.register(
+        "get_date",
+        RiskTier.READ_ONLY,
+        lambda: f"Today's date is {datetime.now().strftime('%A, %B %d, %Y')}, Aditya Sir.",
+        "Today's date.",
+    )
+
+    # Tier 1 — Safe Mutate
+    registry.register("add_note", RiskTier.SAFE_MUTATE, _add_note, "Save a note.")
+    registry.register("schedule_reminder", RiskTier.SAFE_MUTATE, _schedule_reminder, "Schedule a reminder timer.")
+    registry.register("media_control", RiskTier.SAFE_MUTATE, _media_control, "Play/pause/next/prev media.")
+    registry.register("volume_control", RiskTier.SAFE_MUTATE, _volume_control, "Mute/up/down volume.")
+    registry.register("play_youtube", RiskTier.SAFE_MUTATE, _play_youtube, "Open YouTube search.")
+
+    # Tier 2 — Controlled System
+    registry.register(
+        "open_app",
+        RiskTier.CONTROLLED_SYSTEM,
+        lambda app: launch_allowlisted_app(app, guard=registry.guard),
+        "Launch an allowlisted desktop application.",
+    )
+    registry.register("open_url", RiskTier.CONTROLLED_SYSTEM, _open_url_safe, "Open an SSRF-validated URL.")
+    registry.register("run_routine", RiskTier.CONTROLLED_SYSTEM, _run_routine, "Run an allowlisted routine.")
+
+    # Tier 3 — Destructive / Privileged (requires explicit confirmed=True)
+    registry.register("run_terminal", RiskTier.DESTRUCTIVE, _run_terminal, "Execute a terminal command.")
+    return registry
+
+
+def parse_direct_command(
+    text: str, routines: dict[str, list[str]] | None = None
+) -> tuple[str, dict[str, Any]] | None:
+    """Parse natural text into (tool_name, kwargs) using word-boundary regexes."""
+    cmd = text.lower().strip()
+    if not cmd:
+        return None
+
+    if _OWNER_RE.search(cmd):
+        is_hi = bool(re.search(r"\b(malik|maalik|kaun|kon|kisne|tumh?aa?ra)\b", cmd))
+        return "owner_info", {"hinglish": is_hi}
+
+    if routines:
+        for r_name in routines:
+            if re.search(rf"\b{re.escape(r_name.lower())}\b", cmd):
+                return "run_routine", {"name": r_name}
+
+    if re.search(r"\b(cpu|ram|battery|system health|system status)\b", cmd):
+        return "get_system_health", {}
+
+    if re.search(r"\b(weather|mausam)\b", cmd):
+        city_match = re.search(r"\b(?:weather|mausam)\s+(?:in|of|at|for)\s+([a-zA-Z\s]+)", text, re.IGNORECASE)
+        return "get_weather", {"city": city_match.group(1).strip() if city_match else ""}
+
+    if re.search(r"\b(open youtube)\b", cmd):
+        return "open_url", {"url": "https://www.youtube.com"}
+    if re.search(r"\b(open google)\b", cmd):
+        return "open_url", {"url": "https://www.google.com"}
+    if re.search(r"\b(open whatsapp|whatsapp)\b", cmd) and re.search(r"\b(open|bhejo|send|message)\b", cmd):
+        return "open_url", {"url": "https://web.whatsapp.com"}
+
+    if re.match(r"^play\s+", cmd) and not re.search(r"\b(play music|play media)\b", cmd):
+        query = re.sub(r"^play\s+", "", text, flags=re.I)
+        query = re.sub(r"\s+on\s+youtube$", "", query, flags=re.I).strip()
+        if query:
+            return "play_youtube", {"query": query}
+
+    if re.search(r"\b(pause music|play music|pause media|resume media)\b", cmd):
+        return "media_control", {"action": "play_pause"}
+    if re.search(r"\b(next track|next song)\b", cmd):
+        return "media_control", {"action": "next"}
+    if re.search(r"\b(previous track|previous song)\b", cmd):
+        return "media_control", {"action": "prev"}
+
+    if re.search(r"\b(unmute|mute)\b", cmd):
+        return "volume_control", {"action": "mute"}
+    if re.search(r"\b(volume up|increase volume|awaaz badhao)\b", cmd):
+        return "volume_control", {"action": "up"}
+    if re.search(r"\b(volume down|decrease volume|awaaz kam)\b", cmd):
+        return "volume_control", {"action": "down"}
+
+    note_match = re.match(r"^(?:note save|save note|remember that|note)\s+(.+)", text, re.IGNORECASE)
+    if note_match:
+        return "add_note", {"text": note_match.group(1).strip()}
+
+    if re.search(r"\b(my notes|read notes|show notes)\b", cmd):
+        return "get_notes", {}
+
+    rem_match = re.search(r"\b(\d+)\s*(minute|min|second|sec|hour|hr|ghante)s?\b", cmd)
+    if re.search(r"\b(remind|reminder|yaad)\b", cmd) and rem_match:
+        amount = int(rem_match.group(1))
+        unit = rem_match.group(2)
+        delay = (
+            amount * 3600
+            if unit.startswith(("hour", "hr", "ghante"))
+            else (amount * 60 if unit.startswith("min") else amount)
+        )
+        return "schedule_reminder", {"delay_seconds": delay, "message": text}
+
+    if re.search(r"\b(what time|current time|tell me the time|time kya|time batao)\b", cmd):
+        return "get_time", {}
+    if re.search(r"\b(today'?s? date|what date|date kya|aaj ki date)\b", cmd):
+        return "get_date", {}
+
+    app_match = re.search(
+        r"\b(?:open|launch)\s+(google chrome|vs code|vscode|chrome|code|notepad|calculator|calc|explorer)\b",
+        cmd,
+    )
+    if app_match:
+        return "open_app", {"app": _APP_ALIASES[app_match.group(1)]}
+
+    for prefix in ("search for ", "google ", "search "):
+        if cmd.startswith(prefix):
+            query = text[len(prefix) :].strip()
+            if query:
+                return "search_web", {"query": query}
+
+    return None

@@ -53,7 +53,39 @@ class MemoryStore:
                 "status TEXT NOT NULL, "
                 "ts TEXT NOT NULL)"
             )
+            self._migrate_legacy_schema()
             self._conn.commit()
+
+    def _migrate_legacy_schema(self) -> None:
+        """Non-destructively migrate legacy MemoryDB tables into MemoryStore schema."""
+        # 1. Ensure legacy 2/3-column notes table gets the 'tags' column
+        note_cols = {
+            row[1] for row in self._conn.execute("PRAGMA table_info(notes)").fetchall()
+        }
+        if note_cols and "tags" not in note_cols:
+            self._conn.execute("ALTER TABLE notes ADD COLUMN tags TEXT NOT NULL DEFAULT ''")
+
+        # 2. Copy legacy 'messages' rows into 'session_messages' once if present and empty
+        tables = {
+            row[0]
+            for row in self._conn.execute(
+                "SELECT name FROM sqlite_master WHERE type='table'"
+            ).fetchall()
+        }
+        if "messages" in tables:
+            existing_count = self._conn.execute(
+                "SELECT COUNT(*) FROM session_messages"
+            ).fetchone()[0]
+            if existing_count == 0:
+                legacy_rows = self._conn.execute(
+                    "SELECT role, content, ts FROM messages ORDER BY id ASC"
+                ).fetchall()
+                for role, content, ts in legacy_rows:
+                    self._conn.execute(
+                        "INSERT INTO session_messages (session_id, role, content, lang, ts) "
+                        "VALUES (?, ?, ?, ?, ?)",
+                        ("legacy", role, content, "en", ts or _utc_now()),
+                    )
 
     def save_message(self, session_id: str, role: str, content: str, lang: str = "en") -> None:
         with self._lock:

@@ -5,12 +5,13 @@ from __future__ import annotations
 import os
 from pathlib import Path
 from fastapi import Depends, FastAPI, Header, HTTPException, status
-from fastapi.responses import FileResponse, Response
+from fastapi.responses import FileResponse, HTMLResponse, Response, StreamingResponse
 from pydantic import BaseModel
 
+from jarvis.api.web_ui import HTML_PAGE
 from jarvis.core.orchestrator import JarvisOrchestrator
 
-app = FastAPI(title="J.A.R.V.I.S. 2.1 Gateway")
+app = FastAPI(title="J.A.R.V.I.S. 3.0 Gateway")
 _orchestrator: JarvisOrchestrator | None = None
 
 
@@ -41,9 +42,19 @@ class ChatRequest(BaseModel):
     session_id: str = "web-default"
 
 
-@app.get("/")
+@app.get("/", response_class=HTMLResponse)
 def root():
-    return {"service": "J.A.R.V.I.S. 3.0 API Gateway", "health": "/health", "chat": "/api/v1/chat"}
+    return HTML_PAGE
+
+
+@app.get("/api/v1/info")
+def info():
+    return {
+        "service": "J.A.R.V.I.S. 3.0 API Gateway",
+        "health": "/health",
+        "chat": "/api/v1/chat",
+        "ask_stream": "/api/v1/ask_stream",
+    }
 
 
 @app.get("/favicon.ico")
@@ -64,3 +75,12 @@ def chat(req: ChatRequest, _token: str = Depends(verify_bearer_token)):
     orch = get_orchestrator()
     res = orch.handle_text(req.text, session_id=req.session_id)
     return {"reply": res.text, "lang": res.lang, "intent": res.intent.value, "model": res.model}
+
+
+@app.post("/api/v1/ask_stream")
+def ask_stream(req: ChatRequest, _token: str = Depends(verify_bearer_token)):
+    orch = get_orchestrator()
+    return StreamingResponse(
+        orch.stream_text(req.text, session_id=req.session_id),
+        media_type="text/plain",
+    )

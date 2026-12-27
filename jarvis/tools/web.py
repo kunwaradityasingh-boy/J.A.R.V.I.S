@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import datetime, timezone
+from urllib.parse import quote
 
 import requests
 
@@ -65,7 +66,8 @@ def search_duckduckgo(query: str, timeout: int = 10) -> list[SearchResult]:
 
 def get_weather_summary(city: str = "", timeout: int = 10) -> str:
     """Fetch live weather summary from wttr.in."""
-    url = f"https://wttr.in/{city}?format=%l:+%C,+%t,+Humidity+%h,+Wind+%w"
+    safe_city = quote(city.strip(), safe="")
+    url = f"https://wttr.in/{safe_city}?format=%l:+%C,+%t,+Humidity+%h,+Wind+%w"
     resp = requests.get(url, timeout=timeout)
     resp.raise_for_status()
     return resp.text.strip()
