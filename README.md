@@ -14,7 +14,7 @@
   <img src="https://img.shields.io/badge/Python-3.11%2B-35D6F2?logo=python&logoColor=white" alt="Python 3.11+" />
   <img src="https://img.shields.io/badge/Platform-Windows%2011-0078D4?logo=windows&logoColor=white" alt="Windows 11" />
   <img src="https://img.shields.io/badge/LLM-Ollama%20Local-8275FF" alt="Ollama Local" />
-  <img src="https://img.shields.io/badge/Tests-56%20Passing-35C98A" alt="Tests Passing" />
+  <img src="https://img.shields.io/badge/Tests-61%20Passing-35C98A" alt="Tests Passing" />
   <img src="https://img.shields.io/badge/License-MIT-F4F7FC" alt="MIT License" />
 </p>
 
@@ -44,7 +44,7 @@ flowchart LR
 | `jarvis/brain/` | `OllamaClient` + `FallbackLLMClient` (`temperature=0.0` anti-hallucination), `IntentRouter`, `ModelRouter`, EN/HI/Hinglish prompts & personalities |
 | `jarvis/voice/` | `WhisperSTT` (CUDA/CPU auto-detect), natural Indian `edge-tts` (`en-IN-NeerjaNeural` / `hi-IN-SwaraNeural`, `+0%` rate) + SAPI fallback, VAD & noise gate |
 | `jarvis/memory/` | Session-isolated SQLite `MemoryStore`, `audit_logs`, `LocalRAGv2` with citations, `PersonalKnowledgeGraph` & backup |
-| `jarvis/tools/` | `ToolRegistry`, `PermissionGuard` (Risk Tiers 0–3), SSRF-safe URL validation, sandboxed `SafeFileManager`, system metrics, web research, productivity |
+| `jarvis/tools/` | `ToolRegistry`, `builtins.py` (including `analyze_screen`, `learn_routine`, Hindi `kholo`, `call_info`), `PermissionGuard` (Risk Tiers 0–3), SSRF-safe URL validation, sandboxed `SafeFileManager`, system metrics, web research, productivity |
 | `jarvis/agents/` | `AgentCoordinator` (15 specialist roles with logged dispatch) & `DeveloperAssistant` |
 | `jarvis/vision/` | Privacy-gated screen/camera permission manager & Ollama vision analysis |
 | `jarvis/proactive/` | Configurable battery/CPU/RAM/disk threshold monitor with cooldowns |
@@ -73,6 +73,7 @@ Make sure [Ollama](https://ollama.com/) is running (`qwen2.5:3b` pulled), then:
 ```
 - Starts the **FastAPI Gateway** on `http://127.0.0.1:8000` (with startup checks for `JARVIS_DATA_DIR`, SQLite, and Ollama).
 - Launches the **Desktop App** (Tkinter) with Dark/Light mode, status orb, voice loop, and **Open Web App** button (opens `http://127.0.0.1:8000/#token=<JARVIS_API_TOKEN>`).
+- For standalone Web UI only: `.venv\Scripts\python.exe jarvis_web.py` (reuses `jarvis.api.gateway.app`, generates a session token if missing, and prints the `#token=` URL).
 - For Voice CLI mode only: `.\run.ps1 --cli`
 - All runtime paths resolve from `JARVIS_DATA_DIR` (defaults to the repo root; no hardcoded `D:\JARVIS` paths).
 
@@ -87,6 +88,7 @@ Make sure [Ollama](https://ollama.com/) is running (`qwen2.5:3b` pulled), then:
 - **Fail-Closed Auth:** `jarvis/api/gateway.py` requires `JARVIS_API_TOKEN` (`503` if unconfigured, `401` if invalid).
 - **Bounded Autonomy:** Destructive (`RiskTier.DESTRUCTIVE`) tools and terminal commands require explicit confirmation.
 - **SSRF & Sandbox Protection:** Private/loopback/link-local IPs are blocked; file operations stay confined inside `SafeFileManager`.
+- **Untrusted Context Isolation:** Clipboard and active window data pass through a separate `context=` argument to `JarvisOrchestrator` so they never trigger routing or tools.
 - **Owner & Anti-Hallucination Policy:** Owned and created by **Kunwar Aditya Singh** (`Aditya`). Strict grounding rules (`temperature=0.0`) prevent fabrication.
 
 See [SECURITY.md](SECURITY.md) and [docs/TOOL_PERMISSION_MATRIX.md](docs/TOOL_PERMISSION_MATRIX.md).
