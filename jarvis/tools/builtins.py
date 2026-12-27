@@ -145,16 +145,27 @@ def register_builtin_tools(
         encoded = urllib.parse.quote_plus(query)
         return _open_url_safe(f"https://www.youtube.com/results?search_query={encoded}")
 
-    def _run_routine(name: str) -> str:
-        apps = active_routines.get(name.lower().strip(), [])
+    def _run_routine(routine_name: str) -> str:
+        apps = active_routines.get(routine_name.lower().strip(), [])
         if not apps:
-            return f"Routine '{name}' not found, Aditya Sir."
+            return f"Routine '{routine_name}' not found, Aditya Sir."
         launched = []
         for app in apps:
             safe_app = registry.guard.validate_app(app)
             subprocess.Popen(["cmd", "/c", "start", "", safe_app], shell=False)
             launched.append(safe_app)
-        return f"Activating {name} ({', '.join(launched)}), Aditya Sir."
+        return f"Activating {routine_name} ({', '.join(launched)}), Aditya Sir."
+
+    def _learn_routine(routine_name: str, apps: list[str]) -> str:
+        import json
+        from jarvis.core.config import get_config
+
+        validated = [registry.guard.validate_app(a) for a in apps]
+        active_routines[routine_name.lower().strip()] = validated
+        path = get_config().routines_path
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(active_routines, indent=2), encoding="utf-8")
+        return f"Learned new routine '{routine_name}' with {', '.join(validated)}, Aditya Sir."
 
     def _run_terminal(command: list[str]) -> str:
         res = subprocess.run(command, capture_output=True, text=True, check=False, timeout=30)
@@ -195,6 +206,7 @@ def register_builtin_tools(
     )
     registry.register("open_url", RiskTier.CONTROLLED_SYSTEM, _open_url_safe, "Open an SSRF-validated URL.")
     registry.register("run_routine", RiskTier.CONTROLLED_SYSTEM, _run_routine, "Run an allowlisted routine.")
+    registry.register("learn_routine", RiskTier.CONTROLLED_SYSTEM, _learn_routine, "Save an allowlisted routine.")
 
     # Tier 3 — Destructive / Privileged (requires explicit confirmed=True)
     registry.register("run_terminal", RiskTier.DESTRUCTIVE, _run_terminal, "Execute a terminal command.")
@@ -213,12 +225,21 @@ def parse_direct_command(
         is_hi = bool(re.search(r"\b(malik|maalik|kaun|kon|kisne|tumh?aa?ra)\b", cmd))
         return "owner_info", {"hinglish": is_hi}
 
+    if cmd.startswith("learn routine "):
+        m = re.match(r"learn routine\s+(.+?)\s+with\s+(.+)", text, flags=re.I)
+        if m:
+            r_name = m.group(1).strip()
+            apps = [a.strip() for a in re.split(r"\s+and\s+|,\s*", m.group(2)) if a.strip()]
+            return "learn_routine", {"routine_name": r_name, "apps": apps}
+
     if routines:
         for r_name in routines:
             if re.search(rf"\b{re.escape(r_name.lower())}\b", cmd):
-                return "run_routine", {"name": r_name}
+                return "run_routine", {"routine_name": r_name}
 
-    if re.search(r"\b(cpu|ram|battery|system health|system status)\b", cmd):
+    if re.search(r"\b(cpu|ram|battery|system health|system status)\b", cmd) and not re.search(
+        r"\b(kaise kaam|how does|how do|why does|explain|what is a|kya hota hai|kya hoti hai)\b", cmd
+    ):
         return "get_system_health", {}
 
     if re.search(r"\b(weather|mausam)\b", cmd):
@@ -232,7 +253,11 @@ def parse_direct_command(
     if re.search(r"\b(open whatsapp|whatsapp)\b", cmd) and re.search(r"\b(open|bhejo|send|message)\b", cmd):
         return "open_url", {"url": "https://web.whatsapp.com"}
 
-    if re.match(r"^play\s+", cmd) and not re.search(r"\b(play music|play media)\b", cmd):
+    if (
+        re.match(r"^play\s+", cmd)
+        and not re.search(r"\b(play music|play media)\b", cmd)
+        and not re.match(r"^play\s+(?:a\s+role|a\s+part)\b", cmd)
+    ):
         query = re.sub(r"^play\s+", "", text, flags=re.I)
         query = re.sub(r"\s+on\s+youtube$", "", query, flags=re.I).strip()
         if query:
@@ -270,9 +295,9 @@ def parse_direct_command(
         )
         return "schedule_reminder", {"delay_seconds": delay, "message": text}
 
-    if re.search(r"\b(what time|current time|tell me the time|time kya|time batao)\b", cmd):
+    if re.search(r"\b(what(?:'s| is)?\s+(?:the\s+)?time|current time|tell me the time|time kya|time batao)\b", cmd):
         return "get_time", {}
-    if re.search(r"\b(today'?s? date|what date|date kya|aaj ki date)\b", cmd):
+    if re.search(r"\b(today'?s? date|what(?:'s| is)?\s+(?:the\s+)?date|date kya|aaj ki date)\b", cmd):
         return "get_date", {}
 
     app_match = re.search(

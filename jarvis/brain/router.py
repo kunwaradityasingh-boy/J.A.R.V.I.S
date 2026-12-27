@@ -47,17 +47,26 @@ class IntentRouter:
         r"\b(and then|multi-step|step by step|save it in my notes)\b",
         re.IGNORECASE,
     )
+    _EXPLAIN_RE = re.compile(
+        r"\b(kaise kaam|how does|how do|why does|explain|what is a|kya hota hai|kya hoti hai)\b",
+        re.IGNORECASE,
+    )
+    _NON_MEDIA_PLAY_RE = re.compile(
+        r"\bplay\s+(?:a\s+role|a\s+part)\b",
+        re.IGNORECASE,
+    )
     _TOOL_RE = re.compile(
         r"\b("
         r"cpu|ram|battery|system health|system status|"
         r"weather|mausam|screenshot|"
         r"save note|note save|remember that|my notes|read notes|show notes|"
+        r"learn routine|"
         r"remind|reminder|yaad|"
         r"open|play|volume|mute|unmute|next track|next song|previous track|previous song|"
         r"pause music|play music|pause media|resume media|"
         r"search|google|whatsapp|"
-        r"what time|current time|tell me the time|time kya|time batao|"
-        r"today'?s? date|what date|date kya|aaj ki date|"
+        r"what(?:'s| is)?\s+(?:the\s+)?time|current time|tell me the time|time kya|time batao|"
+        r"today'?s? date|what(?:'s| is)?\s+(?:the\s+)?date|date kya|aaj ki date|"
         r"who is your owner|who owns you|who own you|who is the owner|"
         r"who created you|who made you|who built you|"
         r"malik kaun|maalik kaun|malik kon|maalik kon|tumh?aa?ra malik|kisne banaya"
@@ -71,14 +80,17 @@ class IntentRouter:
     def route(self, text: str) -> RouteDecision:
         """Determine intent and target model for a user message."""
         lowered = text.lower().strip()
-        words = set(re.findall(r"[a-z]+", lowered))
+        cleaned = re.sub(r"[^\w\s]", "", lowered).strip()
 
-        if words & self._EXIT_WORDS:
+        if cleaned in self._EXIT_WORDS:
             intent = Intent.EXIT
-            reason = "exit keyword detected"
+            reason = "exact exit command detected"
         elif self._AGENT_RE.search(lowered):
             intent = Intent.AGENT_PLAN
             reason = "multi-step marker detected"
+        elif self._EXPLAIN_RE.search(lowered) or self._NON_MEDIA_PLAY_RE.search(lowered):
+            intent = Intent.CHAT
+            reason = "conversational/explanatory query"
         elif self._TOOL_RE.search(lowered):
             intent = Intent.DIRECT_TOOL
             reason = "direct tool marker detected"

@@ -57,6 +57,7 @@ WAKE_WORDS = ("jarvis", "jarves", "jarvish", "jervis", "जार्विस", 
 WAKE_MAX_SECONDS = 3.0
 WAKE_SILENCE_TIMEOUT_SEC = 0.6
 from jarvis.core.config import get_config
+from jarvis.core.exceptions import PermissionDeniedError
 
 _CFG = get_config()
 
@@ -199,7 +200,10 @@ def handle_system_command(text, memory=None, notify_fn=None, routines=None):
         if m and routines is not None:
             r_name = m.group(1).strip()
             apps = [a.strip() for a in re.split(r"\s+and\s+|,\s*", m.group(2)) if a.strip()]
-            return save_routine(r_name, apps, routines)
+            try:
+                return save_routine(r_name, apps, routines)
+            except PermissionDeniedError as exc:
+                return f"Sorry, Aditya Sir, I cannot save that routine because an app is not allowed: {exc}"
 
     if any(w in cmd for w in ("and then", "save it in my notes", "multi-step")):
         agent_res = run_agent_task(text, OLLAMA_MODEL, memory=memory, search_fn=search_web_summary)
@@ -208,8 +212,11 @@ def handle_system_command(text, memory=None, notify_fn=None, routines=None):
 
     if routines:
         for r_name in routines:
-            if r_name.lower() in cmd:
-                return run_routine(r_name, routines)
+            if re.search(rf"\b{re.escape(r_name.lower())}\b", cmd):
+                try:
+                    return run_routine(r_name, routines)
+                except PermissionDeniedError as exc:
+                    return f"Sorry, Aditya Sir, I cannot run routine '{r_name}' because an app is not allowed: {exc}"
 
     if any(
         phrase in cmd
@@ -567,11 +574,11 @@ def main():
         download_root=WHISPER_MODEL_DIR,
     )
 
-    memory = MemoryDB()
+    from jarvis.brain import Intent
+    from jarvis.core.orchestrator import JarvisOrchestrator
+
     hud = JarvisHUD()
-    rag = LocalRAG()
     routines = load_or_create_routines()
-    history = deque(memory.load_recent_messages(MAX_HISTORY_MESSAGES), maxlen=MAX_HISTORY_MESSAGES)
 
     def _tray_exit(icon):
         icon.stop()
@@ -585,6 +592,7 @@ def main():
         speak(speaker, msg)
         hud.set_state("IDLE")
 
+    orchestrator = JarvisOrchestrator(routines=routines, notify_fn=notify_reminder)
     start_proactive_watcher(notify_reminder)
 
     print(f"\nJARVIS READY! (Mic device: {device_id}, {mic_rate} Hz, {mic_channels} ch)")
@@ -623,43 +631,22 @@ def main():
             print(f"Detected language: {detected_lang}")
             print(f"Tumne kaha: {text}")
 
-            if any(w in text.lower().split() for w in ("bye", "goodbye", "exit", "close")):
-                hud.set_state("SPEAKING")
-                bye_msg = "Goodbye, Aditya Sir. Shutting down."
-                print(f"\nJARVIS: {bye_msg}\n")
-                speak(speaker, bye_msg)
-                break
-
-            hud.set_state("THINKING")
-            sys_reply = handle_system_command(text, memory=memory, notify_fn=notify_reminder, routines=routines)
-            if sys_reply:
-                print(f"\nJARVIS: {sys_reply}\n")
-                hud.set_state("SPEAKING")
-                speak(speaker, sys_reply)
-                continue
-
             if "clipboard" in text.lower():
                 clip = get_clipboard_text()
-                text = f"{text}\n\nClipboard content:\n{clip[:1500]}"
+                if clip:
+                    text = f"{text}\n\nClipboard content:\n{clip[:1500]}"
 
-            active_win = get_active_window_title()
-            rag_ctx = rag.query(text)
-            if active_win or rag_ctx:
-                extra = []
-                if active_win:
-                    extra.append(f"[Active Window: {active_win}]")
-                if rag_ctx:
-                    extra.append(f"[Local Docs Context:\n{rag_ctx[:1200]}]")
-                text = f"{text}\n\n" + "\n".join(extra)
-
-            print("JARVIS soch raha hai...")
-
-            answer = ask_ollama(history, text, memory=memory)
-            if answer:
+            hud.set_state("THINKING")
+            res = orchestrator.handle_text(text, session_id="cli", device_id="pc-cli")
+            if res.text:
+                print(f"\nJARVIS: {res.text}\n")
                 hud.set_state("SPEAKING")
-                speak(speaker, answer)
+                speak(speaker, res.text)
             else:
                 print("JARVIS ka jawab nahi mila.\n")
+
+            if res.intent == Intent.EXIT:
+                break
 
     except KeyboardInterrupt:
         print("\nJARVIS band ho raha hai. Bye!")

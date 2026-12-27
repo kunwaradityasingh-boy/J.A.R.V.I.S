@@ -6,11 +6,14 @@ from collections import deque
 from tkinter import scrolledtext
 import importlib.util
 import os
+import re
 from pathlib import Path
 from faster_whisper import WhisperModel
 from jarvis.api.web_ui import build_web_app_url
-from jarvis_features import MemoryDB, load_or_create_routines
-from jarvis_pro import LocalRAG, get_active_window_title, start_proactive_watcher
+from jarvis.brain import Intent
+from jarvis.core.orchestrator import JarvisOrchestrator
+from jarvis_features import load_or_create_routines
+from jarvis_pro import get_active_window_title, start_proactive_watcher
 
 _jarvis_spec = importlib.util.spec_from_file_location("jarvis_legacy", Path(__file__).with_name("jarvis.py"))
 jarvis = importlib.util.module_from_spec(_jarvis_spec)
@@ -59,10 +62,8 @@ class JarvisDesktopApp:
         self.ui_queue = queue.Queue()
         self.listening_active = True
         self.speaker = jarvis.init_speaker()
-        self.memory = MemoryDB()
-        self.rag = LocalRAG()
         self.routines = load_or_create_routines()
-        self.history = deque(self.memory.load_recent_messages(jarvis.MAX_HISTORY_MESSAGES), maxlen=jarvis.MAX_HISTORY_MESSAGES)
+        self.orchestrator = JarvisOrchestrator(routines=self.routines, notify_fn=self._notify)
 
         self._build_ui()
         self._apply_theme()
@@ -185,31 +186,13 @@ class JarvisDesktopApp:
 
     def _handle_query(self, text):
         self._log("You", text)
-        if any(w in text.lower().split() for w in ("bye", "goodbye", "exit", "close")):
-            self._notify("Goodbye, Aditya Sir. Shutting down.")
+        self._set_state("THINKING")
+        res = self.orchestrator.handle_text(text, session_id="desktop", device_id="pc-desktop")
+        if res.text:
+            self._notify(res.text)
+        if res.intent == Intent.EXIT:
             self.root.quit()
             return
-
-        self._set_state("THINKING")
-        sys_reply = jarvis.handle_system_command(text, memory=self.memory, notify_fn=self._notify, routines=self.routines)
-        if sys_reply:
-            self._notify(sys_reply)
-            return
-
-        active_win = get_active_window_title()
-        rag_ctx = self.rag.query(text)
-        prompt_text = text
-        if active_win or rag_ctx:
-            extra = []
-            if active_win:
-                extra.append(f"[Active Window: {active_win}]")
-            if rag_ctx:
-                extra.append(f"[Local Docs Context:\n{rag_ctx[:1200]}]")
-            prompt_text = f"{text}\n\n" + "\n".join(extra)
-
-        answer = jarvis.ask_ollama(self.history, prompt_text, memory=self.memory)
-        if answer:
-            self._notify(answer)
         self._set_state("IDLE")
 
     def _init_and_run_voice(self):
