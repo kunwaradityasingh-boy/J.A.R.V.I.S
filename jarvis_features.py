@@ -230,6 +230,8 @@ def get_clipboard_text():
 def load_or_create_routines(path=ROUTINES_PATH):
     """Load custom voice routines from commands.json, creating a default if missing."""
     if not os.path.exists(path):
+        parent = os.path.dirname(os.path.abspath(path))
+        os.makedirs(parent, exist_ok=True)
         default_routines = {
             "work mode": ["code", "chrome"],
         }

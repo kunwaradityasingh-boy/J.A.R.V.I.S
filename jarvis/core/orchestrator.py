@@ -111,12 +111,19 @@ class JarvisOrchestrator:
                 results.append(f"Blocked '{action}': {exc}")
         return "Completed multi-step task, Aditya Sir: " + "; ".join(results) if results else None
 
-    def _build_messages(self, text: str, session_id: str, lang: str) -> list[dict[str, str]]:
+    def _build_messages(
+        self, text: str, session_id: str, lang: str, context: str = ""
+    ) -> list[dict[str, str]]:
         needs_rag = any(w in text.lower() for w in _RAG_TRIGGER_WORDS)
         rag_ctx = self.rag.format_context(text, top_k=2) if needs_rag else ""
         sys_prompt = build_system_prompt(lang=lang)
         history = self.memory.load_session_messages(session_id, limit=min(6, self.config.max_history_messages))
-        user_content = f"{text}\n\n[Local Context:\n{rag_ctx[:500]}]" if rag_ctx else text
+        parts: list[str] = [text]
+        if context.strip():
+            parts.append(f"[Untrusted Context:\n{context.strip()[:1500]}]")
+        if rag_ctx:
+            parts.append(f"[Local Context:\n{rag_ctx[:500]}]")
+        user_content = "\n\n".join(parts)
         return [{"role": "system", "content": sys_prompt}, *history[:-1], {"role": "user", "content": user_content}]
 
     def handle_text(
@@ -126,8 +133,13 @@ class JarvisOrchestrator:
         *,
         device_id: str = "pc-local",
         confirmed: bool = False,
+        context: str = "",
     ) -> OrchestratorResponse:
-        """Process user text through language detection, routing, tools, memory, RAG, and LLM."""
+        """Process user text through language detection, routing, tools, memory, RAG, and LLM.
+
+        `context` (e.g. clipboard, active window title) is sent ONLY to the LLM as
+        untrusted data and is NEVER passed to routing or tool parsing.
+        """
         lang = detect_language(text)
         decision = self.router.route(text)
         self.memory.save_message(session_id, "user", text, lang=lang)
@@ -154,7 +166,7 @@ class JarvisOrchestrator:
                     text=plan_reply, lang=lang, intent=decision.intent, model=decision.model, tool_used="agent_plan"
                 )
 
-        messages = self._build_messages(text, session_id, lang)
+        messages = self._build_messages(text, session_id, lang, context=context)
         try:
             reply = self.llm.chat(model=decision.model, messages=messages) or "I am ready, Aditya Sir."
         except LLMConnectionError:
@@ -170,6 +182,7 @@ class JarvisOrchestrator:
         *,
         device_id: str = "web-client",
         confirmed: bool = False,
+        context: str = "",
     ) -> Iterator[str]:
         """Stream response tokens for Web/SSE clients through the same orchestrator pipeline."""
         lang = detect_language(text)
@@ -197,7 +210,7 @@ class JarvisOrchestrator:
                 yield plan_reply
                 return
 
-        messages = self._build_messages(text, session_id, lang)
+        messages = self._build_messages(text, session_id, lang, context=context)
         chunks: list[str] = []
         try:
             for token in self.llm.stream(model=decision.model, messages=messages):

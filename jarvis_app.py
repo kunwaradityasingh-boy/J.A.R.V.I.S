@@ -12,7 +12,7 @@ from faster_whisper import WhisperModel
 from jarvis.api.web_ui import build_web_app_url
 from jarvis.brain import Intent
 from jarvis.core.orchestrator import JarvisOrchestrator
-from jarvis_features import load_or_create_routines
+from jarvis_features import get_clipboard_text, load_or_create_routines
 from jarvis_pro import get_active_window_title, start_proactive_watcher
 
 _jarvis_spec = importlib.util.spec_from_file_location("jarvis_legacy", Path(__file__).with_name("jarvis.py"))
@@ -187,7 +187,22 @@ class JarvisDesktopApp:
     def _handle_query(self, text):
         self._log("You", text)
         self._set_state("THINKING")
-        res = self.orchestrator.handle_text(text, session_id="desktop", device_id="pc-desktop")
+        context_parts = []
+        active_win = get_active_window_title()
+        if active_win:
+            context_parts.append(f"Active Window: {active_win}")
+        if "clipboard" in text.lower():
+            clip = get_clipboard_text()
+            if clip:
+                context_parts.append(f"Clipboard content:\n{clip[:1500]}")
+            else:
+                context_parts.append("Clipboard: (empty)")
+        res = self.orchestrator.handle_text(
+            text,
+            session_id="desktop",
+            device_id="pc-desktop",
+            context="\n".join(context_parts),
+        )
         if res.text:
             self._notify(res.text)
         if res.intent == Intent.EXIT:

@@ -631,13 +631,24 @@ def main():
             print(f"Detected language: {detected_lang}")
             print(f"Tumne kaha: {text}")
 
+            context_parts = []
+            active_win = get_active_window_title()
+            if active_win:
+                context_parts.append(f"Active Window: {active_win}")
             if "clipboard" in text.lower():
                 clip = get_clipboard_text()
                 if clip:
-                    text = f"{text}\n\nClipboard content:\n{clip[:1500]}"
+                    context_parts.append(f"Clipboard content:\n{clip[:1500]}")
+                else:
+                    context_parts.append("Clipboard: (empty)")
 
             hud.set_state("THINKING")
-            res = orchestrator.handle_text(text, session_id="cli", device_id="pc-cli")
+            res = orchestrator.handle_text(
+                text,
+                session_id="cli",
+                device_id="pc-cli",
+                context="\n".join(context_parts),
+            )
             if res.text:
                 print(f"\nJARVIS: {res.text}\n")
                 hud.set_state("SPEAKING")

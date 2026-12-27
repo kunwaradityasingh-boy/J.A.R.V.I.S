@@ -171,8 +171,39 @@ def register_builtin_tools(
         res = subprocess.run(command, capture_output=True, text=True, check=False, timeout=30)
         return res.stdout.strip() or res.stderr.strip()
 
+    def _analyze_screen(question: str = "Describe what is on my screen.") -> str:
+        import io
+        from PIL import ImageGrab
+        from jarvis.core.config import get_config
+        from jarvis.core.exceptions import LLMConnectionError
+        from jarvis.vision.screen import analyze_image_bytes
+
+        cfg = get_config()
+        try:
+            img = ImageGrab.grab()
+            img.thumbnail((1280, 720))
+            buf = io.BytesIO()
+            img.save(buf, format="PNG")
+            return analyze_image_bytes(
+                buf.getvalue(),
+                question=question,
+                model=cfg.ollama_vision_model,
+                ollama_host=cfg.ollama_host,
+            )
+        except LLMConnectionError as exc:
+            return f"Vision model '{cfg.ollama_vision_model}' is unavailable right now, Aditya Sir: {exc}"
+        except Exception as exc:
+            return f"Unable to capture screen right now, Aditya Sir: {exc}"
+
+    def _call_info() -> str:
+        return (
+            "Calling is not available on this PC yet, Aditya Sir. "
+            "Pair the Android companion app or say 'open whatsapp' to message."
+        )
+
     # Tier 0 — Read-Only
     registry.register("owner_info", RiskTier.READ_ONLY, _owner_info, "Return owner/creator info.")
+    registry.register("call_info", RiskTier.READ_ONLY, _call_info, "Explain calling availability.")
     registry.register("get_system_health", RiskTier.READ_ONLY, _system_health, "CPU/RAM/disk/battery status.")
     registry.register("get_weather", RiskTier.READ_ONLY, _weather, "Live weather summary.")
     registry.register("search_web", RiskTier.READ_ONLY, _search_web, "DuckDuckGo instant answer / Google search.")
@@ -205,6 +236,7 @@ def register_builtin_tools(
         "Launch an allowlisted desktop application.",
     )
     registry.register("open_url", RiskTier.CONTROLLED_SYSTEM, _open_url_safe, "Open an SSRF-validated URL.")
+    registry.register("analyze_screen", RiskTier.CONTROLLED_SYSTEM, _analyze_screen, "Capture and analyze the screen.")
     registry.register("run_routine", RiskTier.CONTROLLED_SYSTEM, _run_routine, "Run an allowlisted routine.")
     registry.register("learn_routine", RiskTier.CONTROLLED_SYSTEM, _learn_routine, "Save an allowlisted routine.")
 
@@ -241,6 +273,12 @@ def parse_direct_command(
         r"\b(kaise kaam|how does|how do|why does|explain|what is a|kya hota hai|kya hoti hai)\b", cmd
     ):
         return "get_system_health", {}
+
+    if re.search(r"\b(take a screenshot|screenshot|what(?:'s| is) on my screen|error on my screen)\b", cmd):
+        return "analyze_screen", {"question": text}
+
+    if re.search(r"\b(call lagao|phone lagao|call karo|dial)\b", cmd):
+        return "call_info", {}
 
     if re.search(r"\b(weather|mausam)\b", cmd):
         city_match = re.search(r"\b(?:weather|mausam)\s+(?:in|of|at|for)\s+([a-zA-Z\s]+)", text, re.IGNORECASE)
@@ -306,6 +344,13 @@ def parse_direct_command(
     )
     if app_match:
         return "open_app", {"app": _APP_ALIASES[app_match.group(1)]}
+
+    kholo_match = re.search(
+        r"\b(google chrome|vs code|vscode|chrome|code|notepad|calculator|calc|explorer)\s+kholo\b",
+        cmd,
+    )
+    if kholo_match:
+        return "open_app", {"app": _APP_ALIASES[kholo_match.group(1)]}
 
     for prefix in ("search for ", "google ", "search "):
         if cmd.startswith(prefix):

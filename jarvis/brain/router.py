@@ -42,7 +42,12 @@ class ModelRouter:
 class IntentRouter:
     """Classifies user input into EXIT, DIRECT_TOOL, AGENT_PLAN, or CHAT."""
 
-    _EXIT_WORDS = {"bye", "goodbye", "exit", "quit", "close"}
+    _EXIT_RE = re.compile(
+        r"^(?:(?:ok|okay|hey|jarvis)\s+)*"
+        r"(?:bye|goodbye|exit|quit|close)"
+        r"(?:\s+(?:jarvis|sir|please))*$",
+        re.IGNORECASE,
+    )
     _AGENT_RE = re.compile(
         r"\b(and then|multi-step|step by step|save it in my notes)\b",
         re.IGNORECASE,
@@ -58,12 +63,14 @@ class IntentRouter:
     _TOOL_RE = re.compile(
         r"\b("
         r"cpu|ram|battery|system health|system status|"
-        r"weather|mausam|screenshot|"
+        r"weather|mausam|"
+        r"take a screenshot|screenshot|what(?:'s| is) on my screen|error on my screen|"
         r"save note|note save|remember that|my notes|read notes|show notes|"
         r"learn routine|"
         r"remind|reminder|yaad|"
-        r"open|play|volume|mute|unmute|next track|next song|previous track|previous song|"
+        r"open|kholo|play|volume|mute|unmute|next track|next song|previous track|previous song|"
         r"pause music|play music|pause media|resume media|"
+        r"call lagao|phone lagao|call karo|dial|"
         r"search|google|whatsapp|"
         r"what(?:'s| is)?\s+(?:the\s+)?time|current time|tell me the time|time kya|time batao|"
         r"today'?s? date|what(?:'s| is)?\s+(?:the\s+)?date|date kya|aaj ki date|"
@@ -82,7 +89,7 @@ class IntentRouter:
         lowered = text.lower().strip()
         cleaned = re.sub(r"[^\w\s]", "", lowered).strip()
 
-        if cleaned in self._EXIT_WORDS:
+        if self._EXIT_RE.match(cleaned):
             intent = Intent.EXIT
             reason = "exact exit command detected"
         elif self._AGENT_RE.search(lowered):
