@@ -187,10 +187,13 @@ class JarvisDesktopApp:
     def _handle_query(self, text):
         self._log("You", text)
         self._set_state("THINKING")
+        from jarvis.tools.builtins import asks_about_active_window
+
         context_parts = []
-        active_win = get_active_window_title()
-        if active_win:
-            context_parts.append(f"Active Window: {active_win}")
+        if asks_about_active_window(text):
+            active_win = get_active_window_title()
+            if active_win:
+                context_parts.append(f"Active Window: {active_win}")
         if "clipboard" in text.lower():
             clip = get_clipboard_text()
             if clip:
@@ -225,9 +228,10 @@ class JarvisDesktopApp:
             self._notify("Yes, Sir? I am listening.")
 
         while True:
-            if not self.listening_active:
-                self._set_state("IDLE")
-                threading.Event().wait(0.3)
+            if not self.listening_active or jarvis.IS_SPEAKING.is_set():
+                if not self.listening_active:
+                    self._set_state("IDLE")
+                threading.Event().wait(0.15)
                 continue
             self._set_state("LISTENING")
             audio = jarvis.record_utterance(device_id, mic_rate, mic_channels)

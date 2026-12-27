@@ -16,7 +16,7 @@ class Personality(str, Enum):
 
 _LANGUAGE_INSTRUCTIONS = {
     "en": "Reply in crisp, natural English.",
-    "hi": "Reply in natural, respectful Hindi (Devanagari or simple Hindi).",
+    "hi": "Reply in simple, natural Roman Hinglish (Hindi written in English letters, e.g. 'Haan Aditya Sir, main madad kar sakta hoon'). Avoid Devanagari script.",
     "hinglish": "Reply in natural Hinglish (Hindi + English mix) matching the user's tone.",
 }
 

@@ -18,6 +18,49 @@ from jarvis.tools.registry import ToolRegistry
 from jarvis.tools.system import get_system_metrics, launch_allowlisted_app
 from jarvis.tools.web import get_weather_summary, search_duckduckgo
 
+_DEVANAGARI_COMMAND_MAP = (
+    ("क्रोम", "chrome"),
+    ("नोटपैड", "notepad"),
+    ("वीएस कोड", "vs code"),
+    ("कोड", "code"),
+    ("कैलकुलेटर", "calculator"),
+    ("व्हाट्सएप", "whatsapp"),
+    ("लिंक्डइन", "linkedin"),
+    ("यूट्यूब", "youtube"),
+    ("गूगल", "google"),
+    ("खोलो", "kholo"),
+    ("मौसम", "mausam"),
+    ("समय", "time"),
+    ("तारीख", "date"),
+    ("जार्विस", "jarvis"),
+    ("मालिक", "malik"),
+    ("कौन", "kaun"),
+    ("कॉल", "call"),
+    ("लगाओ", "lagao"),
+    ("मैसेज", "message"),
+    ("संदेश", "message"),
+    ("भेजो", "bhejo"),
+)
+
+_ACTIVE_WINDOW_RE = re.compile(
+    r"\b(active window|current window|this window|current app|this app|which app|what app|kaun sa app|kaunsi window|konsa app)\b",
+    re.IGNORECASE,
+)
+
+
+def normalize_devanagari_command(text: str) -> str:
+    """Replace common Devanagari command words with Roman Hinglish equivalents."""
+    normalized = text
+    for dev, rom in _DEVANAGARI_COMMAND_MAP:
+        normalized = normalized.replace(dev, rom)
+    return normalized
+
+
+def asks_about_active_window(text: str) -> bool:
+    """Return True only when the user explicitly asks about the current window or app."""
+    return bool(_ACTIVE_WINDOW_RE.search(normalize_devanagari_command(text)))
+
+
 _APP_ALIASES = {
     "google chrome": "chrome",
     "chrome": "chrome",
@@ -201,9 +244,16 @@ def register_builtin_tools(
             "Pair the Android companion app or say 'open whatsapp' to message."
         )
 
+    def _unsupported_action(action: str = "this action") -> str:
+        return (
+            f"I cannot {action} right now, Aditya Sir. "
+            "You can ask me to open WhatsApp or LinkedIn so you can do it yourself."
+        )
+
     # Tier 0 — Read-Only
     registry.register("owner_info", RiskTier.READ_ONLY, _owner_info, "Return owner/creator info.")
     registry.register("call_info", RiskTier.READ_ONLY, _call_info, "Explain calling availability.")
+    registry.register("unsupported_action", RiskTier.READ_ONLY, _unsupported_action, "Honest reply for unsupported actions.")
     registry.register("get_system_health", RiskTier.READ_ONLY, _system_health, "CPU/RAM/disk/battery status.")
     registry.register("get_weather", RiskTier.READ_ONLY, _weather, "Live weather summary.")
     registry.register("search_web", RiskTier.READ_ONLY, _search_web, "DuckDuckGo instant answer / Google search.")
@@ -249,7 +299,8 @@ def parse_direct_command(
     text: str, routines: dict[str, list[str]] | None = None
 ) -> tuple[str, dict[str, Any]] | None:
     """Parse natural text into (tool_name, kwargs) using word-boundary regexes."""
-    cmd = text.lower().strip()
+    norm_text = normalize_devanagari_command(text)
+    cmd = norm_text.lower().strip()
     if not cmd:
         return None
 
@@ -283,6 +334,13 @@ def parse_direct_command(
     if re.search(r"\b(weather|mausam)\b", cmd):
         city_match = re.search(r"\b(?:weather|mausam)\s+(?:in|of|at|for)\s+([a-zA-Z\s]+)", text, re.IGNORECASE)
         return "get_weather", {"city": city_match.group(1).strip() if city_match else ""}
+
+    if re.search(r"\b(open linkedin|open linkdin|linkedin kholo|linkdin kholo)\b", cmd):
+        return "open_url", {"url": "https://www.linkedin.com"}
+    if re.search(r"\b(post on linkedin|post on linkdin|linkedin par post|linkdin par post)\b", cmd):
+        return "unsupported_action", {"action": "post on LinkedIn"}
+    if re.search(r"\b(send (?:a )?message|send whatsapp|message bhejo|whatsapp message bhejo)\b", cmd):
+        return "unsupported_action", {"action": "send a message"}
 
     if re.search(r"\b(open youtube)\b", cmd):
         return "open_url", {"url": "https://www.youtube.com"}

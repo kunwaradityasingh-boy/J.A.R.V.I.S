@@ -6,6 +6,7 @@ import msvcrt
 import os
 import re
 import subprocess
+import threading
 import time
 import webbrowser
 from collections import deque
@@ -142,45 +143,52 @@ def _play_mp3_interruptible(mp3_bytes):
         time.sleep(0.05)
 
 
+IS_SPEAKING = threading.Event()
+
+
 def speak(voice, text):
     """Speak using natural neural female voice (edge-tts), falling back to SAPI."""
+    IS_SPEAKING.set()
     try:
-        mp3_bytes = asyncio.run(_synthesize_edge_tts(text))
-        if mp3_bytes:
-            _play_mp3_interruptible(mp3_bytes)
-            return
-    except Exception:
-        pass
+        try:
+            mp3_bytes = asyncio.run(_synthesize_edge_tts(text))
+            if mp3_bytes:
+                _play_mp3_interruptible(mp3_bytes)
+                return
+        except Exception:
+            pass
 
-    try:
-        import pythoncom
-
-        pythoncom.CoInitialize()
-        thread_voice = win32com.client.Dispatch("SAPI.SpVoice")
-        thread_voice.Rate = 0
-        thread_voice.Volume = 100
-        if voice is not None:
-            try:
-                thread_voice.Voice = voice.Voice
-            except Exception:
-                pass
-        thread_voice.Speak(text, SVS_FLAGS_ASYNC | SVS_PURGE_BEFORE_SPEAK)
-        while thread_voice.Status.RunningState == 2:  # 2 = SRSEIsSpeaking
-            if msvcrt.kbhit():
-                msvcrt.getch()
-                thread_voice.Speak("", SVS_PURGE_BEFORE_SPEAK)
-                print("[Speech interrupted]")
-                break
-            time.sleep(0.05)
-    except Exception as error:
-        print("Voice output error:", error)
-    finally:
         try:
             import pythoncom
 
-            pythoncom.CoUninitialize()
-        except Exception:
-            pass
+            pythoncom.CoInitialize()
+            thread_voice = win32com.client.Dispatch("SAPI.SpVoice")
+            thread_voice.Rate = 0
+            thread_voice.Volume = 100
+            if voice is not None:
+                try:
+                    thread_voice.Voice = voice.Voice
+                except Exception:
+                    pass
+            thread_voice.Speak(text, SVS_FLAGS_ASYNC | SVS_PURGE_BEFORE_SPEAK)
+            while thread_voice.Status.RunningState == 2:  # 2 = SRSEIsSpeaking
+                if msvcrt.kbhit():
+                    msvcrt.getch()
+                    thread_voice.Speak("", SVS_PURGE_BEFORE_SPEAK)
+                    print("[Speech interrupted]")
+                    break
+                time.sleep(0.05)
+        except Exception as error:
+            print("Voice output error:", error)
+        finally:
+            try:
+                import pythoncom
+
+                pythoncom.CoUninitialize()
+            except Exception:
+                pass
+    finally:
+        IS_SPEAKING.clear()
 
 
 # ================= PC CONTROL / SYSTEM COMMANDS =================
@@ -411,6 +419,8 @@ def record_utterance(
     silence_timeout=SILENCE_TIMEOUT_SEC,
 ):
     """Record speech dynamically until trailing silence or max duration."""
+    if IS_SPEAKING.is_set():
+        return None
     chunk_frames = int(sample_rate * CHUNK_DURATION_SEC)
     max_chunks = int(max_seconds / CHUNK_DURATION_SEC)
     silence_chunks_limit = int(silence_timeout / CHUNK_DURATION_SEC)
@@ -463,7 +473,9 @@ def record_utterance(
 
 # ================= STT & LLM =================
 def transcribe_audio(whisper_model, audio):
-    """Transcribe audio with auto language detection and Silero VAD."""
+    """Transcribe audio allowing only Hindi/English and dropping low-confidence segments."""
+    from jarvis.voice.stt import ALLOWED_LANGUAGES, DEFAULT_COMMAND_PROMPT, filter_segments
+
     segments, info = whisper_model.transcribe(
         audio,
         language=None,
@@ -471,9 +483,13 @@ def transcribe_audio(whisper_model, audio):
         temperature=0.0,
         vad_filter=True,
         condition_on_previous_text=False,
+        initial_prompt=DEFAULT_COMMAND_PROMPT,
     )
-    text = " ".join(seg.text.strip() for seg in segments).strip()
-    return text, info.language
+    lang = getattr(info, "language", "en")
+    if lang not in ALLOWED_LANGUAGES:
+        return "", lang
+    text = filter_segments(segments)
+    return text, lang
 
 
 def wait_for_wake_word(whisper_model, device_id, mic_rate, mic_channels):
@@ -631,10 +647,13 @@ def main():
             print(f"Detected language: {detected_lang}")
             print(f"Tumne kaha: {text}")
 
+            from jarvis.tools.builtins import asks_about_active_window
+
             context_parts = []
-            active_win = get_active_window_title()
-            if active_win:
-                context_parts.append(f"Active Window: {active_win}")
+            if asks_about_active_window(text):
+                active_win = get_active_window_title()
+                if active_win:
+                    context_parts.append(f"Active Window: {active_win}")
             if "clipboard" in text.lower():
                 clip = get_clipboard_text()
                 if clip:

@@ -71,7 +71,8 @@ class IntentRouter:
         r"open|kholo|play|volume|mute|unmute|next track|next song|previous track|previous song|"
         r"pause music|play music|pause media|resume media|"
         r"call lagao|phone lagao|call karo|dial|"
-        r"search|google|whatsapp|"
+        r"send (?:a )?message|message bhejo|post on linkedin|post on linkdin|linkedin par post|"
+        r"search|google|whatsapp|linkedin|linkdin|"
         r"what(?:'s| is)?\s+(?:the\s+)?time|current time|tell me the time|time kya|time batao|"
         r"today'?s? date|what(?:'s| is)?\s+(?:the\s+)?date|date kya|aaj ki date|"
         r"who is your owner|who owns you|who own you|who is the owner|"
@@ -86,7 +87,9 @@ class IntentRouter:
 
     def route(self, text: str) -> RouteDecision:
         """Determine intent and target model for a user message."""
-        lowered = text.lower().strip()
+        from jarvis.tools.builtins import normalize_devanagari_command
+
+        lowered = normalize_devanagari_command(text).lower().strip()
         cleaned = re.sub(r"[^\w\s]", "", lowered).strip()
 
         if self._EXIT_RE.match(cleaned):

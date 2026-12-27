@@ -8,6 +8,27 @@ from typing import Any
 import ctranslate2
 from faster_whisper import WhisperModel
 
+ALLOWED_LANGUAGES = frozenset({"hi", "en"})
+DEFAULT_COMMAND_PROMPT = "Jarvis, chrome kholo, notepad kholo, vs code kholo, WhatsApp, LinkedIn."
+
+
+def filter_segments(
+    segments: Any,
+    max_no_speech_prob: float = 0.6,
+    min_avg_logprob: float = -1.0,
+) -> str:
+    """Join segments while dropping low-confidence or likely no-speech chunks."""
+    kept: list[str] = []
+    for seg in segments:
+        no_speech = getattr(seg, "no_speech_prob", 0.0)
+        avg_logprob = getattr(seg, "avg_logprob", 0.0)
+        if no_speech > max_no_speech_prob or avg_logprob < min_avg_logprob:
+            continue
+        text = getattr(seg, "text", "").strip()
+        if text:
+            kept.append(text)
+    return " ".join(kept).strip()
+
 
 def select_whisper_device() -> tuple[str, str]:
     """Select CUDA float16 when available, otherwise CPU int8."""
@@ -40,7 +61,7 @@ class WhisperSTT:
         return self._model
 
     def transcribe(self, audio: Any, initial_prompt: str | None = None) -> tuple[str, str]:
-        """Transcribe audio array with Silero VAD and auto language detection."""
+        """Transcribe audio allowing only Hindi/English and filtering low-confidence segments."""
         model = self.load()
         kwargs: dict[str, Any] = {
             "language": None,
@@ -48,10 +69,11 @@ class WhisperSTT:
             "temperature": 0.0,
             "vad_filter": True,
             "condition_on_previous_text": False,
+            "initial_prompt": initial_prompt or DEFAULT_COMMAND_PROMPT,
         }
-        if initial_prompt:
-            kwargs["initial_prompt"] = initial_prompt
-            kwargs["beam_size"] = 1
         segments, info = model.transcribe(audio, **kwargs)
-        text = " ".join(seg.text.strip() for seg in segments).strip()
-        return text, getattr(info, "language", "en")
+        lang = getattr(info, "language", "en")
+        if lang not in ALLOWED_LANGUAGES:
+            return "", lang
+        text = filter_segments(segments)
+        return text, lang
