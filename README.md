@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="assets/brand/jarvis_logo_primary.svg" alt="J.A.R.V.I.S. 3.0 Logo" width="420" />
+  <img src="design/jarvis_logo.svg" alt="J.A.R.V.I.S. Logo" width="110" />
 </p>
 
 <p align="center">
@@ -24,14 +24,19 @@
 
 ```mermaid
 flowchart LR
-    U["User (Voice / Text / Web)"] --> UI["Desktop / Web / Android"]
-    UI --> GW["FastAPI Gateway (Bearer Auth)"]
-    GW --> O["JarvisOrchestrator"]
-    O --> B["AI Brain (Router, Prompts, LLM Fallback)"]
-    O --> M["MemoryStore + LocalRAGv2 + Knowledge Graph"]
-    O --> T["ToolRegistry + PermissionGuard (Tier 0-3)"]
-    B --> L["Local Ollama (qwen2.5:3b)"]
-    T --> A["Audit Logs & Safe Executors"]
+    U["User (Voice / Text / Photo / Telegram)"] --> D["Desktop HUD (jarvis_app.py) / CLI (jarvis.py)"]
+    U --> W["Web UI (jarvis/api/web_ui.py)"]
+    U --> TG["Telegram Bot (scripts/run_telegram.py)"]
+    W --> GW["FastAPI Gateway (Bearer Auth)"]
+    D --> O["JarvisOrchestrator"]
+    TG --> TGC["TelegramController (Allowlist + Rate Limit)"] --> O
+    GW --> O
+    O --> B["AI Brain (Router, Prompts, tool_calling.py)"]
+    O --> Q["ExamQuizSession + LocalRAGv2 (PDF Citations)"]
+    O --> M["MemoryStore (SQLite: Notes, Reminders, To-dos, Audit)"]
+    O --> T["ToolRegistry + PermissionGuard (Tier 0-3 + Telegram Block)"]
+    B --> L["Local Ollama (qwen2.5:3b & llava vision)"]
+    T --> E["Safe Executors (File Finder, Screen, Routines, Web)"]
 ```
 
 ---
@@ -47,10 +52,13 @@ flowchart LR
 | `jarvis/tools/` | `ToolRegistry`, `builtins.py` (`analyze_screen`, `daily_briefing`, reminders/to-dos, `find_files`, `open_safe_file`, `whatsapp_draft`, `learn_routine`, Hindi `kholo`, `call_info`), `helpers.py` (clipboard & screen-error helpers), `file_finder.py` (scoped roots & safe extensions), `PermissionGuard` (Risk Tiers 0–3), SSRF-safe URL validation, system metrics, web research |
 | `jarvis/integrations/` | `CrossDeviceSync`, `PluginRegistry`, and `TelegramController` (`telegram.py` — allowlisted chat ID, rate limit, audit log, blocks terminal/delete/screen) |
 | `jarvis/agents/` | `AgentCoordinator` (15 specialist roles with logged dispatch) & `DeveloperAssistant` |
-| `jarvis/vision/` | Privacy-gated screen/camera permission manager & Ollama vision analysis |
+| `jarvis/vision/` | Privacy-gated screen/camera permission manager & Ollama vision analysis (`llava`) |
 | `jarvis/proactive/` | Configurable battery/CPU/RAM/disk threshold monitor with cooldowns |
 | `jarvis/security/` | Device pairing, hashed tokens, RBAC, sliding-window `RateLimiter`, `EmergencyStop` |
 | `jarvis/api/` | Authenticated FastAPI gateway (`GET /` serves the redesigned HTML Web UI with live metrics, voice orb & wave bars, sidebar & responsive drawer; `/api/v1/system/metrics`, `/api/v1/productivity`, `/api/v1/notes`, `/api/v1/files`, `/api/v1/chat`, `/api/v1/ask_stream`, `/api/v1/vision/analyze`, `/logo.svg`, `/favicon.ico`) |
+| `scripts/` | Single-command launcher (`run_jarvis.py` via `.\run.ps1`), Telegram long-polling runner (`run_telegram.py`), `backup.py` |
+| `design/` | Official SVG logo (`jarvis_logo.svg`, mirrored at `assets/brand/jarvis_icon.svg` for favicon) |
+| `tests/` | 96 passing `pytest` tests covering core, brain, voice, memory, study mode, quiz, Phases 0–6, Telegram security, LLM tool calling, and redesigned Web UI |
 | `apps/` | **Scaffolds only** (not yet full apps): React + TypeScript (`apps/web`), PySide6 (`apps/desktop`), Kotlin Android (`apps/android`) |
 
 ---
