@@ -136,6 +136,14 @@ class JarvisOrchestrator:
         user_content = "\n\n".join(parts)
         return [{"role": "system", "content": sys_prompt}, *history[:-1], {"role": "user", "content": user_content}]
 
+    def announce_missed_reminders(self, now_iso: str | None = None) -> list[str]:
+        """Return and mark overdue unannounced reminders so each fires only once."""
+        missed = self.memory.pop_missed_reminders(now_iso=now_iso)
+        return [
+            f"Missed reminder #{r['id']}, Aditya Sir: {r['message']}"
+            for r in missed
+        ]
+
     def study_qa(self, question: str, lang: str = "en") -> str:
         """Answer a Study Mode question strictly from JARVIS_DATA_DIR/docs with citations."""
         chunks = self.rag.search(question, top_k=3)

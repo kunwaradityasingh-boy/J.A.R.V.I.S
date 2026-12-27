@@ -53,6 +53,23 @@ class MemoryStore:
                 "status TEXT NOT NULL, "
                 "ts TEXT NOT NULL)"
             )
+            self._conn.execute(
+                "CREATE TABLE IF NOT EXISTS reminders ("
+                "id INTEGER PRIMARY KEY AUTOINCREMENT, "
+                "message TEXT NOT NULL, "
+                "due_at TEXT NOT NULL, "
+                "status TEXT NOT NULL DEFAULT 'pending', "
+                "announced INTEGER NOT NULL DEFAULT 0, "
+                "ts TEXT NOT NULL)"
+            )
+            self._conn.execute(
+                "CREATE TABLE IF NOT EXISTS todos ("
+                "id INTEGER PRIMARY KEY AUTOINCREMENT, "
+                "title TEXT NOT NULL, "
+                "status TEXT NOT NULL DEFAULT 'pending', "
+                "due_date TEXT NOT NULL DEFAULT '', "
+                "ts TEXT NOT NULL)"
+            )
             self._migrate_legacy_schema()
             self._conn.commit()
 
@@ -134,6 +151,81 @@ class MemoryStore:
                 (device_id, tool_name, risk_tier, json.dumps(args), int(approved), status, _utc_now()),
             )
             self._conn.commit()
+
+    def add_reminder(self, message: str, due_at: str) -> int:
+        with self._lock:
+            cur = self._conn.execute(
+                "INSERT INTO reminders (message, due_at, status, announced, ts) VALUES (?, ?, 'pending', 0, ?)",
+                (message, due_at, _utc_now()),
+            )
+            self._conn.commit()
+            return int(cur.lastrowid)
+
+    def list_reminders(self, status: str = "pending") -> list[dict[str, Any]]:
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT id, message, due_at, status, announced FROM reminders WHERE status = ? ORDER BY due_at ASC",
+                (status,),
+            ).fetchall()
+        return [
+            {"id": r[0], "message": r[1], "due_at": r[2], "status": r[3], "announced": bool(r[4])}
+            for r in rows
+        ]
+
+    def cancel_reminder(self, reminder_id: int) -> bool:
+        with self._lock:
+            cur = self._conn.execute(
+                "UPDATE reminders SET status = 'cancelled' WHERE id = ? AND status = 'pending'",
+                (reminder_id,),
+            )
+            self._conn.commit()
+            return cur.rowcount > 0
+
+    def pop_missed_reminders(self, now_iso: str | None = None) -> list[dict[str, Any]]:
+        """Return overdue unannounced pending reminders and mark them announced once."""
+        cutoff = now_iso or _utc_now()
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT id, message, due_at FROM reminders "
+                "WHERE status = 'pending' AND announced = 0 AND due_at <= ? ORDER BY due_at ASC",
+                (cutoff,),
+            ).fetchall()
+            for row in rows:
+                self._conn.execute(
+                    "UPDATE reminders SET announced = 1 WHERE id = ?",
+                    (row[0],),
+                )
+            self._conn.commit()
+        return [{"id": r[0], "message": r[1], "due_at": r[2]} for r in rows]
+
+    def add_todo(self, title: str, due_date: str = "") -> int:
+        with self._lock:
+            cur = self._conn.execute(
+                "INSERT INTO todos (title, status, due_date, ts) VALUES (?, 'pending', ?, ?)",
+                (title, due_date, _utc_now()),
+            )
+            self._conn.commit()
+            return int(cur.lastrowid)
+
+    def list_todos(self, status: str = "pending") -> list[dict[str, Any]]:
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT id, title, status, due_date FROM todos WHERE status = ? ORDER BY id ASC",
+                (status,),
+            ).fetchall()
+        return [
+            {"id": r[0], "title": r[1], "status": r[2], "due_date": r[3]}
+            for r in rows
+        ]
+
+    def cancel_todo(self, todo_id: int) -> bool:
+        with self._lock:
+            cur = self._conn.execute(
+                "UPDATE todos SET status = 'cancelled' WHERE id = ? AND status = 'pending'",
+                (todo_id,),
+            )
+            self._conn.commit()
+            return cur.rowcount > 0
 
     def close(self) -> None:
         with self._lock:

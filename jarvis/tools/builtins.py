@@ -40,6 +40,15 @@ _DEVANAGARI_COMMAND_MAP = (
     ("मैसेज", "message"),
     ("संदेश", "message"),
     ("भेजो", "bhejo"),
+    ("गुड मॉर्निंग", "good morning"),
+    ("सुप्रभात", "good morning"),
+    ("रिमाइंडर", "reminder"),
+    ("टू-डू", "todo"),
+    ("टास्क", "todo"),
+    ("रद्द", "cancel"),
+    ("हटाओ", "cancel"),
+    ("दिखाओ", "show"),
+    ("लिस्ट", "list"),
 )
 
 _ACTIVE_WINDOW_RE = re.compile(
@@ -158,11 +167,68 @@ def register_builtin_tools(
         return f"Note saved, Aditya Sir: {text}"
 
     def _schedule_reminder(delay_seconds: int, message: str) -> str:
+        from datetime import timedelta, timezone
+
+        due_at = (datetime.now(timezone.utc) + timedelta(seconds=delay_seconds)).isoformat()
+        rem_id = memory.add_reminder(message, due_at)
         if notify_fn is not None:
-            timer = threading.Timer(delay_seconds, lambda: notify_fn(f"Reminder, Aditya Sir: {message}"))
+            timer = threading.Timer(delay_seconds, lambda: notify_fn(f"Reminder #{rem_id}, Aditya Sir: {message}"))
             timer.daemon = True
             timer.start()
-        return f"Reminder set for {delay_seconds} seconds, Aditya Sir."
+        return f"Reminder #{rem_id} saved for {delay_seconds} seconds, Aditya Sir."
+
+    def _list_reminders() -> str:
+        items = memory.list_reminders()
+        if not items:
+            return "You have no pending reminders, Aditya Sir."
+        lines = [f"#{r['id']}: {r['message']} (due {r['due_at'][:16]})" for r in items]
+        return "Pending reminders, Aditya Sir: " + "; ".join(lines)
+
+    def _cancel_reminder(reminder_id: int) -> str:
+        if memory.cancel_reminder(reminder_id):
+            return f"Reminder #{reminder_id} cancelled, Aditya Sir."
+        return f"Reminder #{reminder_id} was not found or already cancelled, Aditya Sir."
+
+    def _add_todo(title: str) -> str:
+        todo_id = memory.add_todo(title)
+        return f"To-do #{todo_id} added, Aditya Sir: {title}"
+
+    def _list_todos() -> str:
+        items = memory.list_todos()
+        if not items:
+            return "You have no pending to-dos, Aditya Sir."
+        lines = [f"#{t['id']}: {t['title']}" for t in items]
+        return "Pending to-dos, Aditya Sir: " + "; ".join(lines)
+
+    def _cancel_todo(todo_id: int) -> str:
+        if memory.cancel_todo(todo_id):
+            return f"To-do #{todo_id} cancelled, Aditya Sir."
+        return f"To-do #{todo_id} was not found or already cancelled, Aditya Sir."
+
+    def _daily_briefing() -> str:
+        now = datetime.now()
+        time_str = now.strftime("%I:%M %p")
+        date_str = now.strftime("%A, %B %d, %Y")
+        try:
+            weather_str = get_weather_summary("")
+        except Exception:
+            weather_str = "unavailable right now"
+        m = get_system_metrics()
+        bat_str = (
+            f"{m['battery_percent']}% ({'charging' if m['power_plugged'] else 'on battery'})"
+            if m["battery_percent"] is not None
+            else "N/A"
+        )
+        rems = memory.list_reminders()
+        todos = memory.list_todos()
+        rem_txt = "; ".join(r["message"] for r in rems[:3]) if rems else "none"
+        todo_txt = "; ".join(t["title"] for t in todos[:3]) if todos else "none"
+        return (
+            f"Good morning, Aditya Sir. It is {time_str} on {date_str}. "
+            f"Weather: {weather_str}. Battery: {bat_str}. "
+            f"Reminders ({len(rems)}): {rem_txt}. "
+            f"To-dos ({len(todos)}): {todo_txt}."
+        )
 
     def _media_control(action: str) -> str:
         mapping = {
@@ -273,7 +339,13 @@ def register_builtin_tools(
 
     # Tier 1 — Safe Mutate
     registry.register("add_note", RiskTier.SAFE_MUTATE, _add_note, "Save a note.")
-    registry.register("schedule_reminder", RiskTier.SAFE_MUTATE, _schedule_reminder, "Schedule a reminder timer.")
+    registry.register("schedule_reminder", RiskTier.SAFE_MUTATE, _schedule_reminder, "Schedule a persistent reminder.")
+    registry.register("list_reminders", RiskTier.READ_ONLY, _list_reminders, "List pending reminders.")
+    registry.register("cancel_reminder", RiskTier.SAFE_MUTATE, _cancel_reminder, "Cancel a reminder by ID.")
+    registry.register("add_todo", RiskTier.SAFE_MUTATE, _add_todo, "Add a persistent to-do item.")
+    registry.register("list_todos", RiskTier.READ_ONLY, _list_todos, "List pending to-do items.")
+    registry.register("cancel_todo", RiskTier.SAFE_MUTATE, _cancel_todo, "Cancel a to-do by ID.")
+    registry.register("daily_briefing", RiskTier.READ_ONLY, _daily_briefing, "Morning briefing summary.")
     registry.register("media_control", RiskTier.SAFE_MUTATE, _media_control, "Play/pause/next/prev media.")
     registry.register("volume_control", RiskTier.SAFE_MUTATE, _volume_control, "Mute/up/down volume.")
     registry.register("play_youtube", RiskTier.SAFE_MUTATE, _play_youtube, "Open YouTube search.")
@@ -378,6 +450,29 @@ def parse_direct_command(
     note_match = re.match(r"^(?:note save|save note|remember that|note)\s+(.+)", text, re.IGNORECASE)
     if note_match:
         return "add_note", {"text": note_match.group(1).strip()}
+
+    if re.search(r"\b(good morning|suprabhat|daily briefing)\b", cmd):
+        return "daily_briefing", {}
+
+    cancel_rem = re.search(r"\bcancel\s+reminder\s+#?(\d+)\b|\breminder\s+#?(\d+)\s+cancel\b", cmd)
+    if cancel_rem:
+        rid = int(cancel_rem.group(1) or cancel_rem.group(2))
+        return "cancel_reminder", {"reminder_id": rid}
+
+    if re.search(r"\b(list reminders|my reminders|show reminders|reminder list)\b", cmd):
+        return "list_reminders", {}
+
+    cancel_todo = re.search(r"\bcancel\s+todo\s+#?(\d+)\b|\btodo\s+#?(\d+)\s+cancel\b", cmd)
+    if cancel_todo:
+        tid = int(cancel_todo.group(1) or cancel_todo.group(2))
+        return "cancel_todo", {"todo_id": tid}
+
+    todo_match = re.match(r"^(?:add todo|todo add|add task|task add|todo)\s+(.+)", norm_text, re.IGNORECASE)
+    if todo_match and todo_match.group(1).strip().lower() not in ("list", "show"):
+        return "add_todo", {"title": todo_match.group(1).strip()}
+
+    if re.search(r"\b(list todos|my todos|show todos|todo list|my tasks|show tasks|list tasks)\b", cmd):
+        return "list_todos", {}
 
     if re.search(r"\b(my notes|read notes|show notes)\b", cmd):
         return "get_notes", {}

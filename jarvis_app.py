@@ -263,6 +263,8 @@ class JarvisDesktopApp:
     def _init_and_run_voice(self):
         whisper_model = WhisperModel(jarvis.WHISPER_MODEL_SIZE, device="cpu", compute_type="int8", download_root=jarvis.WHISPER_MODEL_DIR)
         device_id, mic_rate, mic_channels = jarvis.get_input_device_config()
+        for missed_msg in self.orchestrator.announce_missed_reminders():
+            self._notify(missed_msg)
         start_proactive_watcher(self._notify)
 
         self._set_state("IDLE")

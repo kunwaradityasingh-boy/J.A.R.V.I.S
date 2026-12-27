@@ -708,6 +708,8 @@ def main():
         hud.set_state("IDLE")
 
     orchestrator = JarvisOrchestrator(routines=routines, notify_fn=notify_reminder)
+    for missed_msg in orchestrator.announce_missed_reminders():
+        notify_reminder(missed_msg)
     start_proactive_watcher(notify_reminder)
 
     print(f"\nJARVIS READY! (Mic device: {device_id}, {mic_rate} Hz, {mic_channels} ch)")
