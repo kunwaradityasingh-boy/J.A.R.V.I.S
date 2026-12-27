@@ -98,10 +98,63 @@ def info():
 
 @app.get("/favicon.ico")
 def favicon():
-    icon_path = Path(__file__).resolve().parents[2] / "assets" / "brand" / "jarvis_icon.svg"
-    if icon_path.exists():
-        return FileResponse(icon_path, media_type="image/svg+xml")
+    root = Path(__file__).resolve().parents[2]
+    for candidate in (root / "design" / "jarvis_logo.svg", root / "assets" / "brand" / "jarvis_icon.svg"):
+        if candidate.exists():
+            return FileResponse(candidate, media_type="image/svg+xml")
     return Response(status_code=204)
+
+
+@app.get("/logo.svg")
+def logo_svg():
+    return favicon()
+
+
+@app.get("/api/v1/system/metrics")
+def system_metrics(_token: str = Depends(verify_bearer_token)):
+    from jarvis.tools.system import get_system_metrics
+
+    orch = get_orchestrator()
+    m = get_system_metrics()
+    m["model"] = orch.config.ollama_model
+    m["vision_model"] = orch.config.ollama_vision_model
+    return m
+
+
+@app.get("/api/v1/productivity")
+def productivity(_token: str = Depends(verify_bearer_token)):
+    orch = get_orchestrator()
+    return {
+        "reminders": orch.memory.list_reminders(),
+        "todos": orch.memory.list_todos(),
+    }
+
+
+@app.get("/api/v1/notes")
+def list_notes(_token: str = Depends(verify_bearer_token)):
+    orch = get_orchestrator()
+    return {"notes": orch.memory.get_notes(limit=20)}
+
+
+@app.get("/api/v1/files")
+def list_files(q: str = "", _token: str = Depends(verify_bearer_token)):
+    from jarvis.tools.file_finder import default_search_roots, find_safe_files
+
+    orch = get_orchestrator()
+    roots = default_search_roots(orch.config.docs_dir)
+    if q.strip():
+        matches = find_safe_files(q.strip(), roots, limit=20)
+    else:
+        matches = []
+        for root in roots:
+            if not root.exists():
+                continue
+            for p in sorted(root.iterdir()):
+                if p.is_file() and p.suffix.lower() in {".pdf", ".docx", ".pptx", ".txt", ".png", ".jpg", ".jpeg", ".webp", ".bmp"}:
+                    matches.append(p.resolve())
+                    if len(matches) >= 20:
+                        break
+    return {"files": [{"name": p.name, "folder": p.parent.name, "path": str(p)} for p in matches[:20]]}
 
 
 @app.get("/health")

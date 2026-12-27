@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import re
 from dataclasses import dataclass
 from typing import Any, Callable, Iterator
@@ -16,6 +17,7 @@ from jarvis.brain.tool_calling import (
 )
 from jarvis.core.config import JarvisConfig, get_config
 from jarvis.core.exceptions import LLMConnectionError, PermissionDeniedError
+from jarvis.integrations.telegram import BLOCKED_TELEGRAM_TOOLS
 from jarvis.memory import LocalRAGv2, MemoryStore
 from jarvis.memory.quiz import ExamQuizSession
 from jarvis.tools.builtins import (
@@ -88,6 +90,16 @@ class JarvisOrchestrator:
         self.llm = llm or OllamaClient(host=self.config.ollama_host)
         self.quiz = ExamQuizSession(self.rag)
 
+    @staticmethod
+    def _is_telegram_device(device_id: str) -> bool:
+        return device_id.strip().lower().startswith("telegram")
+
+    def _check_telegram_tool_block(self, tool_name: str, device_id: str) -> None:
+        if self._is_telegram_device(device_id) and tool_name in BLOCKED_TELEGRAM_TOOLS:
+            raise PermissionDeniedError(
+                f"Tool '{tool_name}' is blocked over Telegram for security."
+            )
+
     def _run_direct_tool(
         self, text: str, *, device_id: str, confirmed: bool
     ) -> tuple[str, str] | None:
@@ -96,6 +108,7 @@ class JarvisOrchestrator:
             return None
         tool_name, kwargs = parsed
         try:
+            self._check_telegram_tool_block(tool_name, device_id)
             result = self.registry.execute(
                 tool_name, device_id=device_id, confirmed=confirmed, **kwargs
             )
@@ -133,6 +146,7 @@ class JarvisOrchestrator:
             elif action == "note":
                 action = "add_note"
             try:
+                self._check_telegram_tool_block(action, device_id)
                 out = self.registry.execute(
                     action, device_id=device_id, confirmed=confirmed, **step.params
                 )
@@ -202,6 +216,8 @@ class JarvisOrchestrator:
     ) -> tuple[str, str] | None:
         """Let Ollama pick a safe registered tool using ONLY user text (never untrusted context)."""
         allowed = list_safe_llm_tools(self.registry)
+        if self._is_telegram_device(device_id):
+            allowed = frozenset(name for name in allowed if name not in BLOCKED_TELEGRAM_TOOLS)
         if not allowed:
             return None
         tool_list = ", ".join(sorted(allowed))
@@ -222,6 +238,7 @@ class JarvisOrchestrator:
         if call is None:
             return None
         try:
+            self._check_telegram_tool_block(call.tool_name, device_id)
             out = execute_llm_tool_call(
                 call, self.registry, device_id=device_id, confirmed=confirmed
             )
@@ -262,13 +279,15 @@ class JarvisOrchestrator:
         device_id: str = "pc-local",
         confirmed: bool = False,
         context: str = "",
-        use_llm_tool_calling: bool = False,
+        use_llm_tool_calling: bool | None = None,
     ) -> OrchestratorResponse:
         """Process user text through language detection, routing, tools, memory, RAG, and LLM.
 
         `context` (e.g. clipboard, active window title) is sent ONLY to the LLM as
         untrusted data and is NEVER passed to routing or tool parsing.
         """
+        if use_llm_tool_calling is None:
+            use_llm_tool_calling = os.environ.get("JARVIS_LLM_TOOLS", "0").strip() == "1"
         lang = detect_language(text)
         decision = self.router.route(text)
         self.memory.save_message(session_id, "user", text, lang=lang)

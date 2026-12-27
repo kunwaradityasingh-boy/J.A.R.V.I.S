@@ -25,31 +25,35 @@ class JarvisDesktopApp:
 
     THEMES = {
         "dark": {
-            "bg": "#080B12",
-            "surface": "#101725",
-            "card": "#151F30",
-            "text": "#F4F7FC",
-            "accent": "#35D6F2",
-            "on_accent": "#080B12",
-            "ring": "#35D6F2",
+            "bg": "#0B1020",
+            "surface": "#121A33",
+            "card": "#1E2744",
+            "text": "#E6EAF5",
+            "muted": "#93A0C0",
+            "accent": "#5EEAD4",
+            "second": "#818CF8",
+            "on_accent": "#0B1020",
+            "ring": "#5EEAD4",
         },
         "light": {
-            "bg": "#F8FAFC",
+            "bg": "#F4F6FB",
             "surface": "#FFFFFF",
-            "card": "#F1F5F9",
+            "card": "#DCE3F0",
             "text": "#0F172A",
-            "accent": "#0284C7",
+            "muted": "#475569",
+            "accent": "#0D9488",
+            "second": "#4F46E5",
             "on_accent": "#FFFFFF",
-            "ring": "#0284C7",
+            "ring": "#0D9488",
         },
     }
 
     STATE_COLORS = {
         "LOADING": "#F5B94C",
         "IDLE": "#35C98A",
-        "LISTENING": "#35D6F2",
-        "THINKING": "#8275FF",
-        "SPEAKING": "#35C98A",
+        "LISTENING": "#5EEAD4",
+        "THINKING": "#818CF8",
+        "SPEAKING": "#5EEAD4",
     }
 
     def __init__(self, root):
@@ -74,10 +78,14 @@ class JarvisDesktopApp:
         self.top = tk.Frame(self.root, height=54)
         self.top.pack(fill="x", padx=16, pady=(14, 8))
 
-        self.status_dot = tk.Canvas(self.top, width=22, height=22, highlightthickness=0)
-        self.status_dot.pack(side="left", padx=(14, 10), pady=14)
-        self.orb_ring = self.status_dot.create_oval(2, 2, 20, 20, outline="#35D6F2", width=1.5)
-        self.orb = self.status_dot.create_oval(6, 6, 16, 16, fill="#F5B94C", outline="")
+        self.status_dot = tk.Canvas(self.top, width=32, height=32, highlightthickness=0)
+        self.status_dot.pack(side="left", padx=(12, 10), pady=10)
+        self.logo_bg = self.status_dot.create_rectangle(2, 2, 30, 30, fill="#0B1020", outline="#1E2744", width=1.5)
+        self.status_dot.create_line(9, 13, 9, 19, fill="#5EEAD4", width=2.5, capstyle="round")
+        self.status_dot.create_line(13, 11, 13, 19, fill="#5EEAD4", width=2.5, capstyle="round")
+        self.status_dot.create_line(18, 9, 25, 9, fill="#818CF8", width=2.5, capstyle="round")
+        self.orb_ring = self.status_dot.create_oval(2, 2, 30, 30, outline="#5EEAD4", width=1.2)
+        self.orb = self.status_dot.create_arc(17, 9, 24, 24, start=0, extent=-210, style="arc", outline="#5EEAD4", width=2.8)
 
         self.status_lbl = tk.Label(
             self.top, text="J.A.R.V.I.S. · Initializing", font=("Segoe UI", 10, "bold")
@@ -113,7 +121,7 @@ class JarvisDesktopApp:
         self.photo_btn.pack(side="right", padx=(0, 6), pady=10)
 
         self.stop_btn = tk.Button(
-            self.top, text="Stop", command=self._on_stop_speaking, bg="#F16B75", fg="#080B12", relief="flat", padx=12, pady=5, font=("Segoe UI", 9, "bold")
+            self.top, text="Stop", command=self._on_stop_speaking, bg="#F16B75", fg="#0B1020", relief="flat", padx=12, pady=5, font=("Segoe UI", 9, "bold")
         )
         self.stop_btn.pack(side="right", padx=(0, 6), pady=10)
 
@@ -154,7 +162,7 @@ class JarvisDesktopApp:
             text="Light" if self.current_theme == "dark" else "Dark",
         )
         self.photo_btn.configure(bg=t["card"], fg=t["text"])
-        self.stop_btn.configure(bg="#F16B75", fg="#080B12")
+        self.stop_btn.configure(bg="#F16B75", fg="#0B1020")
         self.chat.configure(bg=t["bg"], fg=t["text"])
         self.bottom.configure(bg=t["bg"])
         self.entry.configure(bg=t["surface"], fg=t["text"], insertbackground=t["accent"])
@@ -170,7 +178,9 @@ class JarvisDesktopApp:
         while not self.ui_queue.empty():
             kind, val = self.ui_queue.get_nowait()
             if kind == "state":
-                self.status_dot.itemconfig(self.orb, fill=self.STATE_COLORS.get(val, "#1e88e5"))
+                col = self.STATE_COLORS.get(val, "#5EEAD4")
+                self.status_dot.itemconfig(self.orb, outline=col)
+                self.status_dot.itemconfig(self.orb_ring, outline=col)
                 self.status_lbl.config(text=f"JARVIS: {val}")
             elif kind == "log":
                 self.chat.config(state="normal")
