@@ -1,4 +1,4 @@
-"""LocalRAG v2 — Document retrieval with overlap chunking and source citations."""
+"""LocalRAG v2 — Document retrieval (text + PDF) with overlap chunking and page citations."""
 
 from __future__ import annotations
 
@@ -6,21 +6,52 @@ import re
 from dataclasses import dataclass
 from pathlib import Path
 
-_SUPPORTED_EXTS = {".txt", ".md", ".py", ".json", ".csv", ".log"}
+_TEXT_EXTS = {".txt", ".md", ".py", ".json", ".csv", ".log"}
+_SUPPORTED_EXTS = _TEXT_EXTS | {".pdf"}
+_STOP_WORDS = {
+    "the", "is", "are", "in", "on", "of", "to", "a", "an", "and", "or",
+    "for", "from", "my", "me", "what", "when", "where", "who", "how",
+    "why", "study", "mode", "notes", "note", "according", "mere", "se",
+    "kya", "hai", "hain", "batao", "about", "does", "do", "tell",
+}
 
 
 @dataclass(frozen=True)
 class RagChunk:
-    """A retrieved document chunk with source citation."""
+    """A retrieved document chunk with source citation and optional 1-indexed PDF page."""
 
     source: str
     chunk_index: int
     score: int
     text: str
+    page: int | None = None
+
+    def citation(self) -> str:
+        if self.page is not None:
+            return f"{self.source}#page-{self.page}"
+        return f"{self.source}#chunk-{self.chunk_index}"
+
+
+def _read_pdf_pages(path: Path) -> list[tuple[int, str]]:
+    """Extract (1-indexed page_number, text) pairs from a PDF file."""
+    try:
+        from pypdf import PdfReader
+    except ImportError:
+        return []
+    try:
+        reader = PdfReader(str(path))
+        pages: list[tuple[int, str]] = []
+        for page_num, page in enumerate(reader.pages, start=1):
+            text = (page.extract_text() or "").strip()
+            if text:
+                pages.append((page_num, text))
+        return pages
+    except Exception:
+        return []
 
 
 class LocalRAGv2:
-    """Portable local document retriever with source citations."""
+    """Portable local document retriever supporting text and PDF files with citations."""
 
     def __init__(self, docs_dir: Path | str, chunk_size: int = 500, overlap: int = 100):
         self.docs_dir = Path(docs_dir)
@@ -29,34 +60,52 @@ class LocalRAGv2:
         self.docs_dir.mkdir(parents=True, exist_ok=True)
 
     def search(self, question: str, top_k: int = 3) -> list[RagChunk]:
-        """Return top-k matching chunks with source path and chunk index."""
-        words = set(re.findall(r"\w+", question.lower()))
+        """Return top-k matching chunks with source path and page/chunk index."""
+        raw_words = set(re.findall(r"\w+", question.lower()))
+        words = raw_words - _STOP_WORDS or raw_words
         if not words:
             return []
 
         scored: list[RagChunk] = []
         step = max(1, self.chunk_size - self.overlap)
         for path in self.docs_dir.rglob("*"):
-            if not path.is_file() or path.suffix.lower() not in _SUPPORTED_EXTS:
+            if not path.is_file():
                 continue
-            try:
-                text = path.read_text(encoding="utf-8", errors="ignore")
-            except OSError:
+            ext = path.suffix.lower()
+            if ext not in _SUPPORTED_EXTS:
                 continue
             rel = str(path.relative_to(self.docs_dir))
-            for idx, start in enumerate(range(0, len(text), step)):
-                chunk = text[start : start + self.chunk_size].strip()
-                if not chunk:
+
+            if ext == ".pdf":
+                for page_num, page_text in _read_pdf_pages(path):
+                    for idx, start in enumerate(range(0, len(page_text), step)):
+                        chunk = page_text[start : start + self.chunk_size].strip()
+                        if not chunk:
+                            continue
+                        chunk_words = set(re.findall(r"\w+", chunk.lower()))
+                        score = len(words & chunk_words)
+                        if score > 0:
+                            scored.append(
+                                RagChunk(source=rel, chunk_index=idx, score=score, text=chunk, page=page_num)
+                            )
+            else:
+                try:
+                    text = path.read_text(encoding="utf-8", errors="ignore")
+                except OSError:
                     continue
-                chunk_words = set(re.findall(r"\w+", chunk.lower()))
-                score = len(words & chunk_words)
-                if score > 0:
-                    scored.append(RagChunk(source=rel, chunk_index=idx, score=score, text=chunk))
+                for idx, start in enumerate(range(0, len(text), step)):
+                    chunk = text[start : start + self.chunk_size].strip()
+                    if not chunk:
+                        continue
+                    chunk_words = set(re.findall(r"\w+", chunk.lower()))
+                    score = len(words & chunk_words)
+                    if score > 0:
+                        scored.append(RagChunk(source=rel, chunk_index=idx, score=score, text=chunk))
 
         scored.sort(key=lambda c: c.score, reverse=True)
         return scored[:top_k]
 
     def format_context(self, question: str, top_k: int = 3) -> str:
-        """Format retrieved chunks with explicit source citations."""
+        """Format retrieved chunks with explicit source/page citations."""
         chunks = self.search(question, top_k=top_k)
-        return "\n\n".join(f"[{c.source}#chunk-{c.chunk_index}]\n{c.text}" for c in chunks)
+        return "\n\n".join(f"[{c.citation()}]\n{c.text}" for c in chunks)

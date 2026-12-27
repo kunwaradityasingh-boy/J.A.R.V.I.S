@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from typing import Any, Callable, Iterator
 
@@ -27,6 +28,15 @@ class OrchestratorResponse:
 
 
 _RAG_TRIGGER_WORDS = ("doc", "file", "architecture", "prd", "srs", "project", "spec")
+_STUDY_MODE_RE = re.compile(
+    r"\b(study mode|from my notes|according to my notes|mere notes se|search my notes)\b",
+    re.IGNORECASE,
+)
+
+
+def is_study_query(text: str) -> bool:
+    """Return True when the user asks for Study Mode Q&A over local notes."""
+    return bool(_STUDY_MODE_RE.search(text))
 
 
 class JarvisOrchestrator:
@@ -126,6 +136,35 @@ class JarvisOrchestrator:
         user_content = "\n\n".join(parts)
         return [{"role": "system", "content": sys_prompt}, *history[:-1], {"role": "user", "content": user_content}]
 
+    def study_qa(self, question: str, lang: str = "en") -> str:
+        """Answer a Study Mode question strictly from JARVIS_DATA_DIR/docs with citations."""
+        chunks = self.rag.search(question, top_k=3)
+        if not chunks:
+            return (
+                "I could not find the answer in your notes (JARVIS_DATA_DIR/docs), Aditya Sir."
+            )
+        citations = ", ".join(dict.fromkeys(c.citation() for c in chunks))
+        ctx = "\n\n".join(f"[{c.citation()}]\n{c.text}" for c in chunks)
+        sys_prompt = (
+            build_system_prompt(lang=lang)
+            + " STUDY MODE RULE: Answer ONLY using the provided notes below. "
+            "Cite the exact source file and page number (e.g. [file.pdf#page-2]). "
+            "If the provided notes do not contain the answer, say clearly that it is not in your notes."
+        )
+        messages = [
+            {"role": "system", "content": sys_prompt},
+            {"role": "user", "content": f"Question: {question}\n\n[Study Notes:\n{ctx[:1800]}]"},
+        ]
+        try:
+            answer = self.llm.chat(model=self.config.ollama_model, messages=messages)
+            if answer:
+                if citations not in answer and all(c.source not in answer for c in chunks):
+                    return f"{answer}\n\nSources: {citations}"
+                return answer
+        except LLMConnectionError:
+            pass
+        return f"From your notes ({citations}):\n{chunks[0].text[:400]}"
+
     def handle_text(
         self,
         text: str,
@@ -148,6 +187,13 @@ class JarvisOrchestrator:
             reply = "Goodbye, Aditya Sir. Shutting down."
             self.memory.save_message(session_id, "assistant", reply, lang=lang)
             return OrchestratorResponse(text=reply, lang=lang, intent=decision.intent, model=decision.model)
+
+        if decision.intent != Intent.AGENT_PLAN and is_study_query(text):
+            reply = self.study_qa(text, lang=lang)
+            self.memory.save_message(session_id, "assistant", reply, lang=lang)
+            return OrchestratorResponse(
+                text=reply, lang=lang, intent=Intent.DIRECT_TOOL, model=decision.model, tool_used="study_qa"
+            )
 
         if decision.intent == Intent.DIRECT_TOOL:
             tool_res = self._run_direct_tool(text, device_id=device_id, confirmed=confirmed)
@@ -191,6 +237,12 @@ class JarvisOrchestrator:
 
         if decision.intent == Intent.EXIT:
             reply = "Goodbye, Aditya Sir. Shutting down."
+            self.memory.save_message(session_id, "assistant", reply, lang=lang)
+            yield reply
+            return
+
+        if decision.intent != Intent.AGENT_PLAN and is_study_query(text):
+            reply = self.study_qa(text, lang=lang)
             self.memory.save_message(session_id, "assistant", reply, lang=lang)
             yield reply
             return

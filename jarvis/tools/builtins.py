@@ -339,7 +339,9 @@ def parse_direct_command(
         return "open_url", {"url": "https://www.linkedin.com"}
     if re.search(r"\b(post on linkedin|post on linkdin|linkedin par post|linkdin par post)\b", cmd):
         return "unsupported_action", {"action": "post on LinkedIn"}
-    if re.search(r"\b(send (?:a )?message|send whatsapp|message bhejo|whatsapp message bhejo)\b", cmd):
+    if re.search(
+        r"\b(send (?:a )?message|send whatsapp|message bhejo|whatsapp message bhejo)\b", cmd
+    ) and not re.search(r"\b(how to|how do|kaise|kya hai|explain)\b", cmd):
         return "unsupported_action", {"action": "send a message"}
 
     if re.search(r"\b(open youtube)\b", cmd):
@@ -410,10 +412,11 @@ def parse_direct_command(
     if kholo_match:
         return "open_app", {"app": _APP_ALIASES[kholo_match.group(1)]}
 
-    for prefix in ("search for ", "google ", "search "):
-        if cmd.startswith(prefix):
-            query = text[len(prefix) :].strip()
-            if query:
-                return "search_web", {"query": query}
+    if not re.search(r"\b(kya hai|kya hota hai|how to|how does|explain)\b", cmd):
+        for prefix in ("search for ", "google ", "search "):
+            if cmd.startswith(prefix):
+                query = text[len(prefix) :].strip()
+                if query:
+                    return "search_web", {"query": query}
 
     return None

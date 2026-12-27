@@ -53,7 +53,7 @@ class IntentRouter:
         re.IGNORECASE,
     )
     _EXPLAIN_RE = re.compile(
-        r"\b(kaise kaam|how does|how do|why does|explain|what is a|kya hota hai|kya hoti hai)\b",
+        r"\b(kaise kaam|how does|how do|how to|why does|explain|what is a|kya hota hai|kya hoti hai|kya hai)\b",
         re.IGNORECASE,
     )
     _NON_MEDIA_PLAY_RE = re.compile(

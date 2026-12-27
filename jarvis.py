@@ -486,6 +486,17 @@ def transcribe_audio(whisper_model, audio):
         initial_prompt=DEFAULT_COMMAND_PROMPT,
     )
     lang = getattr(info, "language", "en")
+    if lang == "ur":
+        segments, info = whisper_model.transcribe(
+            audio,
+            language="hi",
+            beam_size=2,
+            temperature=0.0,
+            vad_filter=True,
+            condition_on_previous_text=False,
+            initial_prompt=DEFAULT_COMMAND_PROMPT,
+        )
+        lang = "hi"
     if lang not in ALLOWED_LANGUAGES:
         return "", lang
     text = filter_segments(segments)

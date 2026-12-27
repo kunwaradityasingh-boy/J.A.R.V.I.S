@@ -73,6 +73,10 @@ class WhisperSTT:
         }
         segments, info = model.transcribe(audio, **kwargs)
         lang = getattr(info, "language", "en")
+        if lang == "ur":
+            kwargs["language"] = "hi"
+            segments, info = model.transcribe(audio, **kwargs)
+            lang = "hi"
         if lang not in ALLOWED_LANGUAGES:
             return "", lang
         text = filter_segments(segments)
