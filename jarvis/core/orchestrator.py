@@ -45,8 +45,9 @@ class OrchestratorResponse:
 
 _RAG_TRIGGER_WORDS = ("doc", "file", "architecture", "prd", "srs", "project", "spec")
 _WEB_LOOKUP_RE = re.compile(
-    r"\b(who is|where is|full address|address of|details (?:of|about)|tell me about|"
-    r"capital of|president of|prime minister|pmo of|pm of|chief minister|population of)\b",
+    r"\b(who is|where is|full address|address of|details (?:of|about)|tell me|what is|how much|how many|"
+    r"capital of|president of|prime minister|pmo of|pm of|chief minister|population of|"
+    r"current|latest|gdp|economy|news|price|rate|score|stock|gold|bitcoin|live|rupee|dollar|kitna|taaza)\b",
     re.IGNORECASE,
 )
 _STUDY_MODE_RE = re.compile(

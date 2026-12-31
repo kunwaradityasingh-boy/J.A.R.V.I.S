@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import datetime, timezone
+import html
+import re
 from urllib.parse import quote
 
 import requests
@@ -37,54 +39,87 @@ class ResearchLibrary:
         self.saved_reports[topic.strip()] = report
 
 
-def search_duckduckgo(query: str, timeout: int = 10, max_results: int = 3) -> list[SearchResult]:
-    """Fetch instant answer results with Wikipedia summary fallback and source citations."""
-    resp = requests.get(
-        "https://api.duckduckgo.com/",
-        params={"q": query, "format": "json", "no_html": 1, "skip_disambig": 1},
-        timeout=timeout,
+def _clean_search_query(query: str) -> str:
+    """Strip conversational filler so search & Wikipedia APIs hit the real topic."""
+    q = re.sub(
+        r"^(?:hey\s+jarvis[, ]*|jarvis[, ]*)?(?:please\s+)?(?:can you\s+)?(?:tell me|give me|what is|who is|where is|explain)\s+(?:the\s+)?",
+        "",
+        query.strip(),
+        flags=re.IGNORECASE,
     )
-    resp.raise_for_status()
-    data = resp.json()
+    q = re.sub(r"\b(please|jarvis|right now|today|currently|current|latest)\b", "", q, flags=re.IGNORECASE)
+    q = re.sub(r"[^\w\s-]", " ", q)
+    return re.sub(r"\s+", " ", q).strip() or query.strip()
+
+
+def search_duckduckgo(query: str, timeout: int = 10, max_results: int = 3) -> list[SearchResult]:
+    """Fetch live facts via DuckDuckGo Instant Answer + Wikipedia Search API."""
+    clean_q = _clean_search_query(query)
     now = datetime.now(timezone.utc).isoformat()
     results: list[SearchResult] = []
-
-    abstract = data.get("AbstractText") or data.get("Answer")
-    abstract_url = data.get("AbstractURL") or "https://duckduckgo.com"
-    if abstract:
-        results.append(
-            SearchResult(
-                title=data.get("Heading") or query,
-                url=validate_https_url(abstract_url),
-                snippet=abstract.strip(),
-                source=data.get("AbstractSource") or "DuckDuckGo",
-                retrieved_at=now,
-            )
+    try:
+        resp = requests.get(
+            "https://api.duckduckgo.com/",
+            params={"q": clean_q, "format": "json", "no_html": 1, "skip_disambig": 1},
+            timeout=timeout,
         )
-    if not results:
-        try:
-            wiki_title = quote(query.strip().replace(" ", "_"), safe="_")
-            wr = requests.get(
-                f"https://en.wikipedia.org/api/rest_v1/page/summary/{wiki_title}",
-                headers={"User-Agent": "JARVIS-AI-Assistant/3.2"},
-                timeout=min(timeout, 5),
+        resp.raise_for_status()
+        data = resp.json()
+        abstract = data.get("AbstractText") or data.get("Answer")
+        abstract_url = data.get("AbstractURL") or "https://duckduckgo.com"
+        if abstract:
+            results.append(
+                SearchResult(
+                    title=data.get("Heading") or clean_q,
+                    url=validate_https_url(abstract_url),
+                    snippet=abstract.strip(),
+                    source=data.get("AbstractSource") or "DuckDuckGo",
+                    retrieved_at=now,
+                )
             )
-            if wr.ok:
-                wd = wr.json()
-                extract = (wd.get("extract") or "").strip()
-                if extract:
-                    page_url = (wd.get("content_urls", {}).get("desktop", {}) or {}).get(
-                        "page", "https://en.wikipedia.org"
+    except Exception:
+        pass
+
+    if len(results) < max_results:
+        try:
+            sr = requests.get(
+                "https://en.wikipedia.org/w/api.php",
+                params={
+                    "action": "query",
+                    "list": "search",
+                    "srsearch": clean_q,
+                    "format": "json",
+                    "srlimit": max_results,
+                },
+                headers={"User-Agent": "JARVIS-AI-Assistant/4.0"},
+                timeout=min(timeout, 6),
+            )
+            if sr.ok:
+                seen_urls = {r.url for r in results}
+                hits = (sr.json().get("query") or {}).get("search") or []
+                for hit in hits:
+                    title = str(hit.get("title") or "").strip()
+                    snippet_html = str(hit.get("snippet") or "")
+                    snippet = html.unescape(re.sub(r"<[^>]+>", "", snippet_html)).strip()
+                    if not title or not snippet:
+                        continue
+                    page_url = validate_https_url(
+                        f"https://en.wikipedia.org/wiki/{quote(title.replace(' ', '_'), safe='_')}"
                     )
+                    if page_url in seen_urls:
+                        continue
+                    seen_urls.add(page_url)
                     results.append(
                         SearchResult(
-                            title=wd.get("title") or query,
-                            url=validate_https_url(page_url),
-                            snippet=extract[:500],
+                            title=title,
+                            url=page_url,
+                            snippet=snippet[:500],
                             source="Wikipedia",
                             retrieved_at=now,
                         )
                     )
+                    if len(results) >= max_results:
+                        break
         except Exception:
             pass
     return results[:max_results]
