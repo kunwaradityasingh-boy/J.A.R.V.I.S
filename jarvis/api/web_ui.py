@@ -34,8 +34,9 @@ HTML_PAGE = """<!DOCTYPE html>
   }
   * { box-sizing:border-box; }
   html, body { margin:0; height:100%; background:var(--bg); color:var(--text); font-family:'Inter',-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif; }
-  .shell { display:grid; grid-template-columns:230px minmax(0,1fr) 270px; height:100vh; overflow:hidden; }
-  .sidebar, .right-panel { background:var(--panel); border-color:var(--border); display:flex; flex-direction:column; padding:16px; gap:14px; overflow-y:auto; }
+  .shell { display:grid; grid-template-columns:230px minmax(0,1fr) 270px; height:100vh; overflow:hidden; background:radial-gradient(circle at 50% -10%, rgba(94,234,212,0.09), transparent 45%), radial-gradient(circle at 95% 85%, rgba(129,140,248,0.09), transparent 40%), var(--bg); }
+  .sidebar, .right-panel { background:rgba(18,26,51,0.88); backdrop-filter:blur(12px); border-color:var(--border); display:flex; flex-direction:column; padding:16px; gap:14px; overflow-y:auto; }
+  [data-theme="light"] .sidebar, [data-theme="light"] .right-panel { background:rgba(255,255,255,0.92); }
   .sidebar { border-right:1px solid var(--border); }
   .right-panel { border-left:1px solid var(--border); }
   .brand { display:flex; align-items:center; gap:10px; padding:4px 4px 12px; border-bottom:1px solid var(--border); }
@@ -192,8 +193,12 @@ HTML_PAGE = """<!DOCTYPE html>
     <div class="composer">
       <div class="chips">
         <button class="chip" onclick="switchView('chat'); quickAsk('Good morning')">Daily briefing</button>
+        <button class="chip" onclick="switchView('chat'); quickAsk('aaj ka schedule kya hai')">Schedule</button>
+        <button class="chip" onclick="switchView('chat'); quickAsk('take a screenshot')">Screenshot</button>
         <button class="chip" onclick="switchView('chat'); quickAsk('screen ka error samjhao')">Screen samjhao</button>
         <button class="chip" onclick="switchView('chat'); quickAsk('start quiz')">Start quiz</button>
+        <button class="chip" onclick="sendFeedback(1)" title="Good reply">+1</button>
+        <button class="chip" onclick="sendFeedback(-1)" title="Needs improvement">-1</button>
       </div>
       <div id="photoPreview" class="preview-bar">
         <div class="preview-left">
@@ -239,8 +244,22 @@ let voiceEnabled = true;
 let activeController = null;
 let selectedPhotoBase64 = '';
 let selectedPhotoName = '';
+let lastBotReply = '';
 let pollTimer = null;
 let authInvalid = false;
+
+async function sendFeedback(rating) {
+  const token = getApiToken();
+  if (!token || !lastBotReply) return;
+  try {
+    await fetch('/api/v1/feedback', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + token },
+      body: JSON.stringify({ session_id: getSessionId(), reply_text: lastBotReply, rating })
+    });
+    addMsg(rating > 0 ? 'Feedback saved (+1).' : 'Feedback noted (-1).', 'jarvis');
+  } catch (_) {}
+}
 
 function esc(str) {
   return String(str == null ? '' : str)
@@ -545,6 +564,7 @@ async function send() {
       botEl.innerHTML = formatSafeText(fullText);
       chat.scrollTop = chat.scrollHeight;
     }
+    lastBotReply = fullText;
     speakText(fullText);
     refreshAllPanels();
   } catch (e) {
