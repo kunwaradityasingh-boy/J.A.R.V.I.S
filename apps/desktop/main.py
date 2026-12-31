@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import html
 import importlib.util
 import os
 import secrets
@@ -23,6 +24,7 @@ from jarvis.core.orchestrator import JarvisOrchestrator
 from jarvis.tools.builtins import asks_about_active_window
 from jarvis.tools.system import get_system_metrics
 from jarvis.vision.screen import analyze_image_bytes
+from jarvis.voice.stt import clean_transcript
 from jarvis_features import get_clipboard_text, load_or_create_routines
 from jarvis_pro import get_active_window_title, start_proactive_watcher
 
@@ -493,6 +495,7 @@ def launch_desktop_ui() -> None:
                         continue
                     self.bridge.state_changed.emit(OrbState.THINKING.value)
                     text, _ = self.voice_mod.transcribe_audio(model, audio)
+                    text = clean_transcript(text)
                     if text and self.mic_active:
                         self.bridge.user_heard.emit(text)
             except Exception as exc:
@@ -565,7 +568,7 @@ def launch_desktop_ui() -> None:
 
         def _dispatch(self, text: str) -> None:
             self._stop_flag.clear()
-            self.chat.append(f"<b>You:</b> {text}")
+            self.chat.append(f"<b>You:</b> {html.escape(text)}")
             self.bridge.state_changed.emit(OrbState.THINKING.value)
 
             def _worker() -> None:
@@ -594,7 +597,7 @@ def launch_desktop_ui() -> None:
             threading.Thread(target=_worker, daemon=True).start()
 
         def _on_reply(self, sender: str, text: str) -> None:
-            self.chat.append(f"<b>{sender}:</b> {text}")
+            self.chat.append(f"<b>{html.escape(sender)}:</b> {html.escape(text)}")
             self._speak_async(text)
 
     app = QApplication([])

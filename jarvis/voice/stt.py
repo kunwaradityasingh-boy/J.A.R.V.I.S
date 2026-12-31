@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 from typing import Any
 
@@ -10,6 +11,31 @@ from faster_whisper import WhisperModel
 
 ALLOWED_LANGUAGES = frozenset({"hi", "en"})
 DEFAULT_COMMAND_PROMPT = "Jarvis, chrome kholo, notepad kholo, vs code kholo, WhatsApp, LinkedIn."
+_VALID_CHAR_RE = re.compile(r"[A-Za-z0-9\u0900-\u097F]")
+_REPEAT_RUN_RE = re.compile(r"(.)\1{5,}")
+
+
+def clean_transcript(text: str) -> str:
+    """Drop Whisper hallucination loops and noise/symbol-only transcripts."""
+    cleaned = (text or "").strip()
+    if not cleaned:
+        return ""
+    # Reject long repeated-character runs like "†††††††..." or "......"
+    if _REPEAT_RUN_RE.search(cleaned):
+        return ""
+    non_space = [ch for ch in cleaned if not ch.isspace()]
+    if not non_space:
+        return ""
+    valid_chars = _VALID_CHAR_RE.findall(cleaned)
+    if not valid_chars:
+        return ""
+    # Reject outputs that are mostly symbols/punctuation
+    if len(valid_chars) / len(non_space) < 0.45:
+        return ""
+    # Reject degenerate loops with tiny unique-char diversity
+    if len(non_space) >= 16 and (len(set(non_space)) / len(non_space)) < 0.18:
+        return ""
+    return cleaned
 
 
 def filter_segments(
@@ -87,5 +113,5 @@ class WhisperSTT:
             lang = "hi"
         if lang not in ALLOWED_LANGUAGES:
             return "", lang
-        text = filter_segments(segments)
+        text = clean_transcript(filter_segments(segments))
         return text, lang
