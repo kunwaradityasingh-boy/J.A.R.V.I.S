@@ -68,11 +68,17 @@ def main() -> int:
         print(f"[WARN] Ollama not reachable at {cfg.ollama_host}. Start 'ollama serve' if needed.")
 
     if args.check:
+        from jarvis.core.config import detect_hardware_profile
+
         tg_ready = bool(
             os.environ.get("TELEGRAM_BOT_TOKEN", "").strip()
             and os.environ.get("TELEGRAM_ALLOWED_CHAT_ID", "").strip()
         )
-        print(f"J.A.R.V.I.S. launcher ready. (Telegram configured: {tg_ready})")
+        profile = detect_hardware_profile()
+        print(
+            f"J.A.R.V.I.S. launcher ready. "
+            f"(Profile: {profile}, LLM: {cfg.ollama_model}, Whisper: {cfg.whisper_model_size}, Telegram configured: {tg_ready})"
+        )
         return 0
 
     python_exe = sys.executable

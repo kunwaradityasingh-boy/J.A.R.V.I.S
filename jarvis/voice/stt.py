@@ -49,6 +49,10 @@ class WhisperSTT:
         self.device, self.compute_type = select_whisper_device()
         self._model: WhisperModel | None = None
 
+    @property
+    def is_loaded(self) -> bool:
+        return self._model is not None
+
     def load(self) -> WhisperModel:
         """Lazy-load WhisperModel to respect 4 GB VRAM / 16 GB RAM budget."""
         if self._model is None:
@@ -59,6 +63,10 @@ class WhisperSTT:
                 download_root=self.download_root,
             )
         return self._model
+
+    def unload(self) -> None:
+        """Release the Whisper model from memory on low-end devices."""
+        self._model = None
 
     def transcribe(self, audio: Any, initial_prompt: str | None = None) -> tuple[str, str]:
         """Transcribe audio allowing only Hindi/English and filtering low-confidence segments."""
