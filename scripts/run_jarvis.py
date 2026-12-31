@@ -101,9 +101,17 @@ def main() -> int:
     elif not args.no_telegram:
         print("[INFO] Telegram env vars not set; skipping Telegram bot runner.")
 
-    target_script = "jarvis.py" if args.cli else "jarvis_app.py"
+    if args.cli:
+        ui_cmd = [python_exe, str(ROOT_DIR / "jarvis.py")]
+    else:
+        try:
+            import PySide6  # noqa: F401
+
+            ui_cmd = [python_exe, "-m", "apps.desktop.main"]
+        except ImportError:
+            ui_cmd = [python_exe, str(ROOT_DIR / "jarvis_app.py")]
     try:
-        ui_proc = subprocess.run([python_exe, str(ROOT_DIR / target_script)], cwd=str(ROOT_DIR))
+        ui_proc = subprocess.run(ui_cmd, cwd=str(ROOT_DIR))
         return ui_proc.returncode
     except KeyboardInterrupt:
         return 0

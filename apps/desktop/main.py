@@ -4,11 +4,17 @@ from __future__ import annotations
 
 import importlib.util
 import os
+import secrets
+import subprocess
+import sys
 import threading
+import time
 import webbrowser
 from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
+
+import requests
 
 from jarvis.api.web_ui import build_web_app_url
 from jarvis.core.orchestrator import JarvisOrchestrator
@@ -173,6 +179,8 @@ def launch_desktop_ui() -> None:
             self.voice_enabled = True
             self.mic_active = False
             self._mic_thread: threading.Thread | None = None
+            self._gateway_proc: subprocess.Popen[bytes] | None = None
+            self._ensure_gateway_running()
             self.bridge = _Bridge()
             self.bridge.reply_ready.connect(self._on_reply)
             self.bridge.user_heard.connect(self._on_user_heard)
@@ -224,11 +232,7 @@ def launch_desktop_ui() -> None:
             left_l.addWidget(self.voice_btn)
 
             web_btn = QPushButton("Open Web App")
-            web_btn.clicked.connect(
-                lambda: webbrowser.open(
-                    build_web_app_url("http://127.0.0.1:8000", os.environ.get("JARVIS_API_TOKEN", ""))
-                )
-            )
+            web_btn.clicked.connect(self._open_web_app)
             left_l.addWidget(web_btn)
             left_l.addStretch(1)
 
@@ -306,6 +310,43 @@ def launch_desktop_ui() -> None:
             self.shortcut_toggle.activated.connect(self._toggle_visibility)
 
             self._speak_async("All systems online, Aditya Sir. How can I help you?")
+
+        def _gateway_healthy(self) -> bool:
+            try:
+                return requests.get("http://127.0.0.1:8000/health", timeout=0.6).ok
+            except Exception:
+                return False
+
+        def _ensure_gateway_running(self) -> None:
+            if not os.environ.get("JARVIS_API_TOKEN", "").strip():
+                os.environ["JARVIS_API_TOKEN"] = secrets.token_urlsafe(24)
+            if self._gateway_healthy():
+                return
+            if self._gateway_proc is not None and self._gateway_proc.poll() is None:
+                return
+            root_dir = Path(__file__).resolve().parents[2]
+            self._gateway_proc = subprocess.Popen(
+                [sys.executable, "-m", "uvicorn", "jarvis.api.gateway:app", "--host", "127.0.0.1", "--port", "8000"],
+                cwd=str(root_dir),
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
+
+        def _open_web_app(self) -> None:
+            self._ensure_gateway_running()
+            for _ in range(15):
+                if self._gateway_healthy():
+                    break
+                time.sleep(0.2)
+            webbrowser.open(
+                build_web_app_url("http://127.0.0.1:8000", os.environ.get("JARVIS_API_TOKEN", ""))
+            )
+
+        def closeEvent(self, event) -> None:
+            self.mic_active = False
+            if self._gateway_proc is not None and self._gateway_proc.poll() is None:
+                self._gateway_proc.terminate()
+            super().closeEvent(event)
 
         def _toggle_visibility(self) -> None:
             if self.isVisible() and not self.isMinimized():
