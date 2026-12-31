@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import binascii
+import hashlib
 import hmac
 import os
 import re
@@ -78,7 +79,12 @@ def issue_exchange_code(user_id: str) -> str:
     return code
 
 
+def _hash_session_token(raw: str) -> str:
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()
+
+
 def verify_bearer_token(
+    request: Request,
     authorization: str | None = Header(default=None),
     jarvis_session: str | None = Cookie(default=None),
 ) -> str:
@@ -95,13 +101,26 @@ def verify_bearer_token(
             if hmac.compare_digest(token, candidate_tok):
                 user_id = candidate_uid
     elif jarvis_session:
-        now = time.time()
-        with _auth_lock:
-            entry = _session_cookies.get(jarvis_session)
-            if entry and entry[1] >= now:
-                user_id = entry[0]
-            elif entry:
-                _session_cookies.pop(jarvis_session, None)
+        # CSRF check on cookie-authenticated state-changing requests
+        if request.method.upper() in ("POST", "PUT", "PATCH", "DELETE"):
+            xrw = (request.headers.get("x-requested-with") or "").strip().lower()
+            origin = (request.headers.get("origin") or "").strip().rstrip("/")
+            expected_origin = f"{request.url.scheme}://{request.url.netloc}".rstrip("/")
+            if xrw != "jarvis" and origin != expected_origin:
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail="CSRF protection: missing X-Requested-With: JARVIS or same-origin header.",
+                )
+        token_hash = _hash_session_token(jarvis_session)
+        user_id = get_orchestrator().memory.lookup_session(token_hash, time.time())
+        if user_id is None:
+            now = time.time()
+            with _auth_lock:
+                entry = _session_cookies.get(jarvis_session)
+                if entry and entry[1] >= now:
+                    user_id = entry[0]
+                elif entry:
+                    _session_cookies.pop(jarvis_session, None)
     else:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Missing Bearer token")
     if not user_id:
@@ -317,7 +336,7 @@ def create_exchange_code(user_id: str = Depends(verify_bearer_token)):
 
 
 @app.get("/auth/exchange")
-def exchange_code(code: str):
+def exchange_code(code: str, request: Request):
     now = time.time()
     with _auth_lock:
         entry = _exchange_codes.pop(code.strip(), None)
@@ -325,17 +344,53 @@ def exchange_code(code: str):
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid or expired exchange code")
     user_id = entry[0]
     session_tok = secrets.token_urlsafe(32)
-    with _auth_lock:
-        _session_cookies[session_tok] = (user_id, now + 8 * 3600)
+    expires_at = now + 8 * 3600
+    get_orchestrator().memory.save_session(_hash_session_token(session_tok), user_id, expires_at)
     resp = RedirectResponse(url="/", status_code=status.HTTP_302_FOUND)
     resp.set_cookie(
         key=_SESSION_COOKIE_NAME,
         value=session_tok,
         httponly=True,
+        secure=request.url.scheme == "https",
         samesite="strict",
         max_age=8 * 3600,
     )
     return resp
+
+
+@app.post("/api/v1/auth/logout")
+def logout(
+    jarvis_session: str | None = Cookie(default=None),
+    user_id: str = Depends(verify_bearer_token),
+):
+    if jarvis_session:
+        get_orchestrator().memory.revoke_session(_hash_session_token(jarvis_session))
+        with _auth_lock:
+            _session_cookies.pop(jarvis_session, None)
+    get_orchestrator().memory.log_tool_execution(
+        f"api:{user_id}", "auth_logout", 1, {}, True, "revoked"
+    )
+    resp = Response(content='{"logged_out": true}', media_type="application/json")
+    resp.delete_cookie(_SESSION_COOKIE_NAME)
+    return resp
+
+
+class RevokeDeviceRequest(BaseModel):
+    device_id: str
+
+
+@app.get("/api/v1/auth/devices")
+def list_devices(_user: str = Depends(_require_owner)):
+    return {"devices": get_orchestrator().memory.list_paired_devices()}
+
+
+@app.post("/api/v1/auth/devices/revoke")
+def revoke_device(req: RevokeDeviceRequest, user_id: str = Depends(_require_owner)):
+    ok = get_orchestrator().memory.revoke_paired_device(req.device_id.strip())
+    get_orchestrator().memory.log_tool_execution(
+        f"api:{user_id}", "revoke_device", 2, {"device_id": req.device_id}, True, "revoked" if ok else "not_found"
+    )
+    return {"revoked": ok, "device_id": req.device_id}
 
 
 @app.get("/health")

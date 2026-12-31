@@ -139,6 +139,23 @@ class MemoryStore:
                 "note TEXT NOT NULL DEFAULT '', "
                 "ts TEXT NOT NULL)"
             )
+            self._conn.execute(
+                "CREATE TABLE IF NOT EXISTS auth_sessions ("
+                "token_hash TEXT PRIMARY KEY, "
+                "user_id TEXT NOT NULL, "
+                "expires_at REAL NOT NULL, "
+                "revoked INTEGER NOT NULL DEFAULT 0, "
+                "ts TEXT NOT NULL)"
+            )
+            self._conn.execute(
+                "CREATE TABLE IF NOT EXISTS paired_devices ("
+                "device_id TEXT PRIMARY KEY, "
+                "name TEXT NOT NULL, "
+                "role TEXT NOT NULL DEFAULT 'user', "
+                "token_hash TEXT NOT NULL, "
+                "revoked INTEGER NOT NULL DEFAULT 0, "
+                "ts TEXT NOT NULL)"
+            )
             self._migrate_legacy_schema()
             self._conn.commit()
 
@@ -369,6 +386,62 @@ class MemoryStore:
                 "SELECT COUNT(*) FROM feedback WHERE owner_id = ? AND rating < 0", (owner_id,)
             ).fetchone()[0]
             return {"positive": int(pos), "negative": int(neg), "total": int(pos + neg)}
+
+    def save_session(self, token_hash: str, user_id: str, expires_at: float) -> None:
+        with self._lock:
+            self._conn.execute(
+                "INSERT OR REPLACE INTO auth_sessions (token_hash, user_id, expires_at, revoked, ts) "
+                "VALUES (?, ?, ?, 0, ?)",
+                (token_hash, user_id, float(expires_at), _utc_now()),
+            )
+            self._conn.commit()
+
+    def lookup_session(self, token_hash: str, now_ts: float) -> str | None:
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT user_id, expires_at, revoked FROM auth_sessions WHERE token_hash = ?",
+                (token_hash,),
+            ).fetchone()
+        if not row or row[2] or float(row[1]) < now_ts:
+            return None
+        return str(row[0])
+
+    def revoke_session(self, token_hash: str) -> bool:
+        with self._lock:
+            cur = self._conn.execute(
+                "UPDATE auth_sessions SET revoked = 1 WHERE token_hash = ? AND revoked = 0",
+                (token_hash,),
+            )
+            self._conn.commit()
+            return cur.rowcount > 0
+
+    def save_paired_device(self, device_id: str, name: str, role: str, token_hash: str) -> None:
+        with self._lock:
+            self._conn.execute(
+                "INSERT OR REPLACE INTO paired_devices (device_id, name, role, token_hash, revoked, ts) "
+                "VALUES (?, ?, ?, ?, 0, ?)",
+                (device_id, name, role, token_hash, _utc_now()),
+            )
+            self._conn.commit()
+
+    def list_paired_devices(self) -> list[dict[str, Any]]:
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT device_id, name, role, revoked, ts FROM paired_devices ORDER BY ts DESC"
+            ).fetchall()
+        return [
+            {"device_id": r[0], "name": r[1], "role": r[2], "revoked": bool(r[3]), "ts": r[4]}
+            for r in rows
+        ]
+
+    def revoke_paired_device(self, device_id: str) -> bool:
+        with self._lock:
+            cur = self._conn.execute(
+                "UPDATE paired_devices SET revoked = 1 WHERE device_id = ? AND revoked = 0",
+                (device_id,),
+            )
+            self._conn.commit()
+            return cur.rowcount > 0
 
     def close(self) -> None:
         with self._lock:
