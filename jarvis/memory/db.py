@@ -11,6 +11,30 @@ from pathlib import Path
 from typing import Any
 
 GENESIS_HASH = "0" * 64
+_SENSITIVE_KEY_PARTS = (
+    "token",
+    "secret",
+    "password",
+    "passwd",
+    "api_key",
+    "apikey",
+    "passphrase",
+    "authorization",
+    "cookie",
+    "credential",
+)
+
+
+def _redact_sensitive(obj: Any) -> Any:
+    """Recursively redact sensitive keys before hashing or storing in audit_logs."""
+    if isinstance(obj, dict):
+        return {
+            k: ("[REDACTED]" if any(p in str(k).lower() for p in _SENSITIVE_KEY_PARTS) else _redact_sensitive(v))
+            for k, v in obj.items()
+        }
+    if isinstance(obj, list):
+        return [_redact_sensitive(item) for item in obj]
+    return obj
 
 
 def _compute_audit_hash(
@@ -58,6 +82,7 @@ class MemoryStore:
             self._conn.execute(
                 "CREATE TABLE IF NOT EXISTS session_messages ("
                 "id INTEGER PRIMARY KEY AUTOINCREMENT, "
+                "owner_id TEXT NOT NULL DEFAULT 'owner', "
                 "session_id TEXT NOT NULL, "
                 "role TEXT NOT NULL, "
                 "content TEXT NOT NULL, "
@@ -67,6 +92,7 @@ class MemoryStore:
             self._conn.execute(
                 "CREATE TABLE IF NOT EXISTS notes ("
                 "id INTEGER PRIMARY KEY AUTOINCREMENT, "
+                "owner_id TEXT NOT NULL DEFAULT 'owner', "
                 "content TEXT NOT NULL, "
                 "tags TEXT NOT NULL DEFAULT '', "
                 "ts TEXT NOT NULL)"
@@ -87,6 +113,7 @@ class MemoryStore:
             self._conn.execute(
                 "CREATE TABLE IF NOT EXISTS reminders ("
                 "id INTEGER PRIMARY KEY AUTOINCREMENT, "
+                "owner_id TEXT NOT NULL DEFAULT 'owner', "
                 "message TEXT NOT NULL, "
                 "due_at TEXT NOT NULL, "
                 "status TEXT NOT NULL DEFAULT 'pending', "
@@ -96,6 +123,7 @@ class MemoryStore:
             self._conn.execute(
                 "CREATE TABLE IF NOT EXISTS todos ("
                 "id INTEGER PRIMARY KEY AUTOINCREMENT, "
+                "owner_id TEXT NOT NULL DEFAULT 'owner', "
                 "title TEXT NOT NULL, "
                 "status TEXT NOT NULL DEFAULT 'pending', "
                 "due_date TEXT NOT NULL DEFAULT '', "
@@ -104,6 +132,7 @@ class MemoryStore:
             self._conn.execute(
                 "CREATE TABLE IF NOT EXISTS feedback ("
                 "id INTEGER PRIMARY KEY AUTOINCREMENT, "
+                "owner_id TEXT NOT NULL DEFAULT 'owner', "
                 "session_id TEXT NOT NULL, "
                 "reply_text TEXT NOT NULL, "
                 "rating INTEGER NOT NULL, "
@@ -131,6 +160,12 @@ class MemoryStore:
         if audit_cols and "entry_hash" not in audit_cols:
             self._conn.execute("ALTER TABLE audit_logs ADD COLUMN entry_hash TEXT NOT NULL DEFAULT ''")
 
+        # 1c. Non-destructively add owner_id to all user-owned tables (legacy rows -> 'owner')
+        for tbl in ("session_messages", "notes", "reminders", "todos", "feedback"):
+            cols = {row[1] for row in self._conn.execute(f"PRAGMA table_info({tbl})").fetchall()}
+            if cols and "owner_id" not in cols:
+                self._conn.execute(f"ALTER TABLE {tbl} ADD COLUMN owner_id TEXT NOT NULL DEFAULT 'owner'")
+
         # 2. Copy legacy 'messages' rows into 'session_messages' once if present and empty
         tables = {
             row[0]
@@ -153,34 +188,39 @@ class MemoryStore:
                         ("legacy", role, content, "en", ts or _utc_now()),
                     )
 
-    def save_message(self, session_id: str, role: str, content: str, lang: str = "en") -> None:
+    def save_message(
+        self, session_id: str, role: str, content: str, lang: str = "en", owner_id: str = "owner"
+    ) -> None:
         with self._lock:
             self._conn.execute(
-                "INSERT INTO session_messages (session_id, role, content, lang, ts) VALUES (?, ?, ?, ?, ?)",
-                (session_id, role, content, lang, _utc_now()),
+                "INSERT INTO session_messages (owner_id, session_id, role, content, lang, ts) VALUES (?, ?, ?, ?, ?, ?)",
+                (owner_id, session_id, role, content, lang, _utc_now()),
             )
             self._conn.commit()
 
-    def load_session_messages(self, session_id: str, limit: int = 20) -> list[dict[str, str]]:
+    def load_session_messages(
+        self, session_id: str, limit: int = 20, owner_id: str = "owner"
+    ) -> list[dict[str, str]]:
         with self._lock:
             rows = self._conn.execute(
-                "SELECT role, content, lang FROM session_messages WHERE session_id = ? ORDER BY id DESC LIMIT ?",
-                (session_id, limit),
+                "SELECT role, content, lang FROM session_messages WHERE owner_id = ? AND session_id = ? ORDER BY id DESC LIMIT ?",
+                (owner_id, session_id, limit),
             ).fetchall()
         return [{"role": r, "content": c, "lang": l} for r, c, l in reversed(rows)]
 
-    def add_note(self, content: str, tags: str = "") -> None:
+    def add_note(self, content: str, tags: str = "", owner_id: str = "owner") -> None:
         with self._lock:
             self._conn.execute(
-                "INSERT INTO notes (content, tags, ts) VALUES (?, ?, ?)",
-                (content, tags, _utc_now()),
+                "INSERT INTO notes (owner_id, content, tags, ts) VALUES (?, ?, ?, ?)",
+                (owner_id, content, tags, _utc_now()),
             )
             self._conn.commit()
 
-    def get_notes(self, limit: int = 10) -> list[str]:
+    def get_notes(self, limit: int = 10, owner_id: str = "owner") -> list[str]:
         with self._lock:
             rows = self._conn.execute(
-                "SELECT content FROM notes ORDER BY id DESC LIMIT ?", (limit,)
+                "SELECT content FROM notes WHERE owner_id = ? ORDER BY id DESC LIMIT ?",
+                (owner_id, limit),
             ).fetchall()
         return [r[0] for r in rows]
 
@@ -193,7 +233,8 @@ class MemoryStore:
         approved: bool,
         status: str,
     ) -> str:
-        args_json = json.dumps(args, sort_keys=True)
+        safe_args = _redact_sensitive(args)
+        args_json = json.dumps(safe_args, sort_keys=True)
         approved_int = int(approved)
         ts = _utc_now()
         with self._lock:
@@ -232,95 +273,101 @@ class MemoryStore:
             expected_prev = entry_hash
         return True, None
 
-    def add_reminder(self, message: str, due_at: str) -> int:
+    def add_reminder(self, message: str, due_at: str, owner_id: str = "owner") -> int:
         with self._lock:
             cur = self._conn.execute(
-                "INSERT INTO reminders (message, due_at, status, announced, ts) VALUES (?, ?, 'pending', 0, ?)",
-                (message, due_at, _utc_now()),
+                "INSERT INTO reminders (owner_id, message, due_at, status, announced, ts) VALUES (?, ?, ?, 'pending', 0, ?)",
+                (owner_id, message, due_at, _utc_now()),
             )
             self._conn.commit()
             return int(cur.lastrowid)
 
-    def list_reminders(self, status: str = "pending") -> list[dict[str, Any]]:
+    def list_reminders(self, status: str = "pending", owner_id: str = "owner") -> list[dict[str, Any]]:
         with self._lock:
             rows = self._conn.execute(
-                "SELECT id, message, due_at, status, announced FROM reminders WHERE status = ? ORDER BY due_at ASC",
-                (status,),
+                "SELECT id, message, due_at, status, announced FROM reminders WHERE owner_id = ? AND status = ? ORDER BY due_at ASC",
+                (owner_id, status),
             ).fetchall()
         return [
             {"id": r[0], "message": r[1], "due_at": r[2], "status": r[3], "announced": bool(r[4])}
             for r in rows
         ]
 
-    def cancel_reminder(self, reminder_id: int) -> bool:
+    def cancel_reminder(self, reminder_id: int, owner_id: str = "owner") -> bool:
         with self._lock:
             cur = self._conn.execute(
-                "UPDATE reminders SET status = 'cancelled' WHERE id = ? AND status = 'pending'",
-                (reminder_id,),
+                "UPDATE reminders SET status = 'cancelled' WHERE id = ? AND owner_id = ? AND status = 'pending'",
+                (reminder_id, owner_id),
             )
             self._conn.commit()
             return cur.rowcount > 0
 
-    def pop_missed_reminders(self, now_iso: str | None = None) -> list[dict[str, Any]]:
+    def pop_missed_reminders(self, now_iso: str | None = None, owner_id: str = "owner") -> list[dict[str, Any]]:
         """Return overdue unannounced pending reminders and mark them announced once."""
         cutoff = now_iso or _utc_now()
         with self._lock:
             rows = self._conn.execute(
                 "SELECT id, message, due_at FROM reminders "
-                "WHERE status = 'pending' AND announced = 0 AND due_at <= ? ORDER BY due_at ASC",
-                (cutoff,),
+                "WHERE owner_id = ? AND status = 'pending' AND announced = 0 AND due_at <= ? ORDER BY due_at ASC",
+                (owner_id, cutoff),
             ).fetchall()
             for row in rows:
                 self._conn.execute(
-                    "UPDATE reminders SET announced = 1 WHERE id = ?",
-                    (row[0],),
+                    "UPDATE reminders SET announced = 1 WHERE id = ? AND owner_id = ?",
+                    (row[0], owner_id),
                 )
             self._conn.commit()
         return [{"id": r[0], "message": r[1], "due_at": r[2]} for r in rows]
 
-    def add_todo(self, title: str, due_date: str = "") -> int:
+    def add_todo(self, title: str, due_date: str = "", owner_id: str = "owner") -> int:
         with self._lock:
             cur = self._conn.execute(
-                "INSERT INTO todos (title, status, due_date, ts) VALUES (?, 'pending', ?, ?)",
-                (title, due_date, _utc_now()),
+                "INSERT INTO todos (owner_id, title, status, due_date, ts) VALUES (?, ?, 'pending', ?, ?)",
+                (owner_id, title, due_date, _utc_now()),
             )
             self._conn.commit()
             return int(cur.lastrowid)
 
-    def list_todos(self, status: str = "pending") -> list[dict[str, Any]]:
+    def list_todos(self, status: str = "pending", owner_id: str = "owner") -> list[dict[str, Any]]:
         with self._lock:
             rows = self._conn.execute(
-                "SELECT id, title, status, due_date FROM todos WHERE status = ? ORDER BY id ASC",
-                (status,),
+                "SELECT id, title, status, due_date FROM todos WHERE owner_id = ? AND status = ? ORDER BY id ASC",
+                (owner_id, status),
             ).fetchall()
         return [
             {"id": r[0], "title": r[1], "status": r[2], "due_date": r[3]}
             for r in rows
         ]
 
-    def cancel_todo(self, todo_id: int) -> bool:
+    def cancel_todo(self, todo_id: int, owner_id: str = "owner") -> bool:
         with self._lock:
             cur = self._conn.execute(
-                "UPDATE todos SET status = 'cancelled' WHERE id = ? AND status = 'pending'",
-                (todo_id,),
+                "UPDATE todos SET status = 'cancelled' WHERE id = ? AND owner_id = ? AND status = 'pending'",
+                (todo_id, owner_id),
             )
             self._conn.commit()
             return cur.rowcount > 0
 
-    def save_feedback(self, session_id: str, reply_text: str, rating: int, note: str = "") -> int:
+    def save_feedback(
+        self, session_id: str, reply_text: str, rating: int, note: str = "", owner_id: str = "owner"
+    ) -> int:
         safe_rating = 1 if rating >= 0 else -1
         with self._lock:
             cur = self._conn.execute(
-                "INSERT INTO feedback (session_id, reply_text, rating, note, ts) VALUES (?, ?, ?, ?, ?)",
-                (session_id, reply_text[:1000], safe_rating, note[:300], _utc_now()),
+                "INSERT INTO feedback (owner_id, session_id, reply_text, rating, note, ts) VALUES (?, ?, ?, ?, ?, ?)",
+                (owner_id, session_id, reply_text[:1000], safe_rating, note[:300], _utc_now()),
             )
             self._conn.commit()
             return int(cur.lastrowid)
 
-    def get_feedback_summary(self) -> dict[str, int]:
+    def get_feedback_summary(self, owner_id: str = "owner") -> dict[str, int]:
         with self._lock:
-            pos = self._conn.execute("SELECT COUNT(*) FROM feedback WHERE rating > 0").fetchone()[0]
-            neg = self._conn.execute("SELECT COUNT(*) FROM feedback WHERE rating < 0").fetchone()[0]
+            pos = self._conn.execute(
+                "SELECT COUNT(*) FROM feedback WHERE owner_id = ? AND rating > 0", (owner_id,)
+            ).fetchone()[0]
+            neg = self._conn.execute(
+                "SELECT COUNT(*) FROM feedback WHERE owner_id = ? AND rating < 0", (owner_id,)
+            ).fetchone()[0]
             return {"positive": int(pos), "negative": int(neg), "total": int(pos + neg)}
 
     def close(self) -> None:

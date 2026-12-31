@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ipaddress
+import socket
 from enum import IntEnum
 from urllib.parse import urlparse
 
@@ -53,6 +54,38 @@ def validate_https_url(url: str) -> str:
             raise PermissionDeniedError(f"Blocked non-public IP: {host!r}")
     except ValueError:
         pass  # Domain name, not a raw IP literal
+    return raw
+
+
+def validate_url_dns(url: str) -> str:
+    """Validate URL syntax plus DNS resolution to block DNS-rebinding to private/loopback IPs."""
+    raw = validate_https_url(url)
+    parsed = urlparse(raw)
+    host = (parsed.hostname or "").lower().rstrip(".")
+    port = parsed.port or (443 if parsed.scheme == "https" else 80)
+    try:
+        infos = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
+    except OSError as exc:
+        raise PermissionDeniedError(f"DNS resolution failed for host {host!r}: {exc}") from exc
+    for info in infos:
+        addr = info[4][0]
+        try:
+            ip = ipaddress.ip_address(addr)
+        except ValueError:
+            continue
+        mapped = getattr(ip, "ipv4_mapped", None)
+        check_ip = mapped if mapped is not None else ip
+        if (
+            check_ip.is_private
+            or check_ip.is_loopback
+            or check_ip.is_link_local
+            or check_ip.is_reserved
+            or check_ip.is_unspecified
+            or check_ip.is_multicast
+        ):
+            raise PermissionDeniedError(
+                f"Blocked DNS-resolved non-public IP {addr!r} for host {host!r}"
+            )
     return raw
 
 

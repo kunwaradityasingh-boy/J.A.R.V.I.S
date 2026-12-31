@@ -118,6 +118,78 @@ class JarvisOrchestrator:
     def _is_telegram_device(device_id: str) -> bool:
         return device_id.strip().lower().startswith("telegram")
 
+    _OWNER_ONLY_TOOLS = frozenset(
+        {
+            "open_app",
+            "open_url",
+            "analyze_screen",
+            "find_files",
+            "open_safe_file",
+            "whatsapp_draft",
+            "run_routine",
+            "learn_routine",
+            "run_terminal",
+            "get_system_health",
+            "media_control",
+            "volume_control",
+            "play_youtube",
+            "daily_briefing",
+            "get_schedule",
+        }
+    )
+
+    _USER_SCOPED_TOOLS = frozenset(
+        {
+            "get_notes",
+            "add_note",
+            "schedule_reminder",
+            "list_reminders",
+            "cancel_reminder",
+            "add_todo",
+            "list_todos",
+            "cancel_todo",
+        }
+    )
+
+    def _run_user_scoped_tool(self, tool_name: str, kwargs: dict[str, Any], owner_id: str) -> str:
+        """Execute user-owned note/reminder/todo tools strictly scoped to owner_id."""
+        if tool_name == "get_notes":
+            notes = self.memory.get_notes(limit=int(kwargs.get("limit", 5)), owner_id=owner_id)
+            return "Your recent notes: " + "; ".join(notes) if notes else "You have no saved notes."
+        if tool_name == "add_note":
+            txt = str(kwargs.get("text", "")).strip()
+            self.memory.add_note(txt, owner_id=owner_id)
+            return f"Note saved: {txt}"
+        if tool_name == "list_reminders":
+            items = self.memory.list_reminders(owner_id=owner_id)
+            if not items:
+                return "You have no pending reminders."
+            return "Pending reminders: " + "; ".join(f"#{r['id']}: {r['message']}" for r in items)
+        if tool_name == "cancel_reminder":
+            rid = int(kwargs["reminder_id"])
+            return f"Reminder #{rid} cancelled." if self.memory.cancel_reminder(rid, owner_id=owner_id) else f"Reminder #{rid} not found."
+        if tool_name == "add_todo":
+            title = str(kwargs.get("title", "")).strip()
+            tid = self.memory.add_todo(title, owner_id=owner_id)
+            return f"To-do #{tid} added: {title}"
+        if tool_name == "list_todos":
+            items = self.memory.list_todos(owner_id=owner_id)
+            if not items:
+                return "You have no pending to-dos."
+            return "Pending to-dos: " + "; ".join(f"#{t['id']}: {t['title']}" for t in items)
+        if tool_name == "cancel_todo":
+            tid = int(kwargs["todo_id"])
+            return f"To-do #{tid} cancelled." if self.memory.cancel_todo(tid, owner_id=owner_id) else f"To-do #{tid} not found."
+        if tool_name == "schedule_reminder":
+            from datetime import datetime, timedelta, timezone
+
+            delay = int(kwargs.get("delay_seconds", 60))
+            msg = str(kwargs.get("message", "")).strip()
+            due_at = (datetime.now(timezone.utc) + timedelta(seconds=delay)).isoformat()
+            rid = self.memory.add_reminder(msg, due_at, owner_id=owner_id)
+            return f"Reminder #{rid} saved for {delay} seconds."
+        raise PermissionDeniedError(f"Unsupported user-scoped tool: {tool_name}")
+
     def _check_telegram_tool_block(self, tool_name: str, device_id: str) -> None:
         if self._is_telegram_device(device_id) and tool_name in BLOCKED_TELEGRAM_TOOLS:
             raise PermissionDeniedError(
@@ -125,14 +197,23 @@ class JarvisOrchestrator:
             )
 
     def _run_direct_tool(
-        self, text: str, *, device_id: str, confirmed: bool
+        self, text: str, *, device_id: str, confirmed: bool, owner_id: str = "owner"
     ) -> tuple[str, str] | None:
-        parsed = parse_direct_command(text, routines=self.routines)
+        parsed = parse_direct_command(text, routines=self.routines if owner_id == "owner" else None)
         if not parsed:
             return None
         tool_name, kwargs = parsed
         try:
             self._check_telegram_tool_block(tool_name, device_id)
+            if owner_id != "owner":
+                if tool_name in self._OWNER_ONLY_TOOLS:
+                    raise PermissionDeniedError(
+                        f"Tool '{tool_name}' is restricted to the host owner."
+                    )
+                if tool_name in self._USER_SCOPED_TOOLS:
+                    out = self._run_user_scoped_tool(tool_name, kwargs, owner_id)
+                    self.memory.log_tool_execution(device_id, tool_name, 1, kwargs, True, f"ok:owner={owner_id}")
+                    return tool_name, out
             result = self.registry.execute(
                 tool_name, device_id=device_id, confirmed=confirmed, **kwargs
             )
@@ -180,9 +261,9 @@ class JarvisOrchestrator:
         return "Completed multi-step task, Aditya Sir: " + "; ".join(results) if results else None
 
     def _build_messages(
-        self, text: str, session_id: str, lang: str, context: str = ""
+        self, text: str, session_id: str, lang: str, context: str = "", owner_id: str = "owner"
     ) -> list[dict[str, str]]:
-        needs_rag = any(w in text.lower() for w in _RAG_TRIGGER_WORDS)
+        needs_rag = owner_id == "owner" and any(w in text.lower() for w in _RAG_TRIGGER_WORDS)
         rag_ctx = self.rag.format_context(text, top_k=2) if needs_rag else ""
         web_ctx = ""
         if _WEB_LOOKUP_RE.search(text):
@@ -195,7 +276,9 @@ class JarvisOrchestrator:
             except Exception:
                 web_ctx = ""
         sys_prompt = build_system_prompt(lang=lang)
-        history = self.memory.load_session_messages(session_id, limit=min(6, self.config.max_history_messages))
+        history = self.memory.load_session_messages(
+            session_id, limit=min(6, self.config.max_history_messages), owner_id=owner_id
+        )
         parts: list[str] = [text]
         if context.strip():
             parts.append(f"[Untrusted Context:\n{context.strip()[:1500]}]")
@@ -308,9 +391,9 @@ class JarvisOrchestrator:
             return quiz.start(topic)
         return None
 
-    def _add_last_list_to_todos(self, session_id: str) -> str | None:
+    def _add_last_list_to_todos(self, session_id: str, owner_id: str = "owner") -> str | None:
         """If the user asks to save the previous assistant list into to-dos, persist every item in SQLite."""
-        history = self.memory.load_session_messages(session_id, limit=8)
+        history = self.memory.load_session_messages(session_id, limit=8, owner_id=owner_id)
         last_assistant = ""
         for msg in reversed(history):
             if msg.get("role") == "assistant" and msg.get("content", "").strip():
@@ -328,7 +411,7 @@ class JarvisOrchestrator:
                 items.append(cleaned)
         if not items:
             return None
-        saved_ids = [self.memory.add_todo(item) for item in items[:15]]
+        saved_ids = [self.memory.add_todo(item, owner_id=owner_id) for item in items[:15]]
         return (
             f"Saved {len(saved_ids)} items from the previous list into your to-do list, Aditya Sir: "
             + ", ".join(items[:15])
@@ -340,6 +423,7 @@ class JarvisOrchestrator:
         text: str,
         session_id: str = "default",
         *,
+        owner_id: str = "owner",
         device_id: str = "pc-local",
         confirmed: bool = False,
         context: str = "",
@@ -354,16 +438,16 @@ class JarvisOrchestrator:
             use_llm_tool_calling = os.environ.get("JARVIS_LLM_TOOLS", "0").strip() == "1"
         lang = detect_language(text)
         decision = self.router.route(text)
-        self.memory.save_message(session_id, "user", text, lang=lang)
+        self.memory.save_message(session_id, "user", text, lang=lang, owner_id=owner_id)
 
         if decision.intent == Intent.EXIT:
             reply = "Goodbye, Aditya Sir. Shutting down."
-            self.memory.save_message(session_id, "assistant", reply, lang=lang)
+            self.memory.save_message(session_id, "assistant", reply, lang=lang, owner_id=owner_id)
             return OrchestratorResponse(text=reply, lang=lang, intent=decision.intent, model=decision.model)
 
         quiz_reply = self._handle_quiz_turn(text, session_id=session_id)
         if quiz_reply is not None:
-            self.memory.save_message(session_id, "assistant", quiz_reply, lang=lang)
+            self.memory.save_message(session_id, "assistant", quiz_reply, lang=lang, owner_id=owner_id)
             return OrchestratorResponse(
                 text=quiz_reply, lang=lang, intent=Intent.DIRECT_TOOL, model=decision.model, tool_used="exam_quiz"
             )
@@ -371,53 +455,53 @@ class JarvisOrchestrator:
         clip_action = detect_clipboard_action(text)
         if clip_action is not None:
             reply = self._handle_clipboard_helper(text, clip_action, session_id, lang, context)
-            self.memory.save_message(session_id, "assistant", reply, lang=lang)
+            self.memory.save_message(session_id, "assistant", reply, lang=lang, owner_id=owner_id)
             return OrchestratorResponse(
                 text=reply, lang=lang, intent=Intent.CHAT, model=decision.model
             )
 
         if _ADD_LAST_LIST_TO_TODO_RE.search(text):
-            batch_reply = self._add_last_list_to_todos(session_id)
+            batch_reply = self._add_last_list_to_todos(session_id, owner_id=owner_id)
             if batch_reply is not None:
-                self.memory.save_message(session_id, "assistant", batch_reply, lang=lang)
+                self.memory.save_message(session_id, "assistant", batch_reply, lang=lang, owner_id=owner_id)
                 return OrchestratorResponse(
                     text=batch_reply, lang=lang, intent=Intent.DIRECT_TOOL, model=decision.model, tool_used="add_todo_batch"
                 )
 
         if decision.intent != Intent.AGENT_PLAN and is_study_query(text):
             reply = self.study_qa(text, lang=lang)
-            self.memory.save_message(session_id, "assistant", reply, lang=lang)
+            self.memory.save_message(session_id, "assistant", reply, lang=lang, owner_id=owner_id)
             return OrchestratorResponse(
                 text=reply, lang=lang, intent=Intent.DIRECT_TOOL, model=decision.model, tool_used="study_qa"
             )
 
         if decision.intent == Intent.DIRECT_TOOL:
-            tool_res = self._run_direct_tool(text, device_id=device_id, confirmed=confirmed)
+            tool_res = self._run_direct_tool(text, device_id=device_id, confirmed=confirmed, owner_id=owner_id)
             if tool_res is not None:
                 tool_name, reply = tool_res
-                self.memory.save_message(session_id, "assistant", reply, lang=lang)
+                self.memory.save_message(session_id, "assistant", reply, lang=lang, owner_id=owner_id)
                 return OrchestratorResponse(
                     text=reply, lang=lang, intent=decision.intent, model=decision.model, tool_used=tool_name
                 )
 
-        if decision.intent == Intent.AGENT_PLAN:
+        if decision.intent == Intent.AGENT_PLAN and owner_id == "owner":
             plan_reply = self._run_agent_plan(text, decision.model, device_id=device_id, confirmed=confirmed)
             if plan_reply is not None:
-                self.memory.save_message(session_id, "assistant", plan_reply, lang=lang)
+                self.memory.save_message(session_id, "assistant", plan_reply, lang=lang, owner_id=owner_id)
                 return OrchestratorResponse(
                     text=plan_reply, lang=lang, intent=decision.intent, model=decision.model, tool_used="agent_plan"
                 )
 
-        if use_llm_tool_calling and decision.intent == Intent.CHAT:
+        if use_llm_tool_calling and decision.intent == Intent.CHAT and owner_id == "owner":
             llm_tool = self.try_llm_tool_call(text, device_id=device_id, confirmed=confirmed)
             if llm_tool is not None:
                 tool_name, reply = llm_tool
-                self.memory.save_message(session_id, "assistant", reply, lang=lang)
+                self.memory.save_message(session_id, "assistant", reply, lang=lang, owner_id=owner_id)
                 return OrchestratorResponse(
                     text=reply, lang=lang, intent=Intent.DIRECT_TOOL, model=decision.model, tool_used=tool_name
                 )
 
-        messages = self._build_messages(text, session_id, lang, context=context)
+        messages = self._build_messages(text, session_id, lang, context=context, owner_id=owner_id)
         try:
             reply = self.llm.chat(model=decision.model, messages=messages) or "I am ready, Aditya Sir."
         except LLMConnectionError:
@@ -429,7 +513,7 @@ class JarvisOrchestrator:
             else:
                 reply = f"[{decision.model} | {lang}] Local LLM is offline right now, Aditya Sir."
 
-        self.memory.save_message(session_id, "assistant", reply, lang=lang)
+        self.memory.save_message(session_id, "assistant", reply, lang=lang, owner_id=owner_id)
         return OrchestratorResponse(text=reply, lang=lang, intent=decision.intent, model=decision.model)
 
     def stream_text(
@@ -437,6 +521,7 @@ class JarvisOrchestrator:
         text: str,
         session_id: str = "default",
         *,
+        owner_id: str = "owner",
         device_id: str = "web-client",
         confirmed: bool = False,
         context: str = "",
@@ -444,56 +529,56 @@ class JarvisOrchestrator:
         """Stream response tokens for Web/SSE clients through the same orchestrator pipeline."""
         lang = detect_language(text)
         decision = self.router.route(text)
-        self.memory.save_message(session_id, "user", text, lang=lang)
+        self.memory.save_message(session_id, "user", text, lang=lang, owner_id=owner_id)
 
         if decision.intent == Intent.EXIT:
             reply = "Goodbye, Aditya Sir. Shutting down."
-            self.memory.save_message(session_id, "assistant", reply, lang=lang)
+            self.memory.save_message(session_id, "assistant", reply, lang=lang, owner_id=owner_id)
             yield reply
             return
 
         quiz_reply = self._handle_quiz_turn(text, session_id=session_id)
         if quiz_reply is not None:
-            self.memory.save_message(session_id, "assistant", quiz_reply, lang=lang)
+            self.memory.save_message(session_id, "assistant", quiz_reply, lang=lang, owner_id=owner_id)
             yield quiz_reply
             return
 
         clip_action = detect_clipboard_action(text)
         if clip_action is not None:
             reply = self._handle_clipboard_helper(text, clip_action, session_id, lang, context)
-            self.memory.save_message(session_id, "assistant", reply, lang=lang)
+            self.memory.save_message(session_id, "assistant", reply, lang=lang, owner_id=owner_id)
             yield reply
             return
 
         if _ADD_LAST_LIST_TO_TODO_RE.search(text):
-            batch_reply = self._add_last_list_to_todos(session_id)
+            batch_reply = self._add_last_list_to_todos(session_id, owner_id=owner_id)
             if batch_reply is not None:
-                self.memory.save_message(session_id, "assistant", batch_reply, lang=lang)
+                self.memory.save_message(session_id, "assistant", batch_reply, lang=lang, owner_id=owner_id)
                 yield batch_reply
                 return
 
         if decision.intent != Intent.AGENT_PLAN and is_study_query(text):
             reply = self.study_qa(text, lang=lang)
-            self.memory.save_message(session_id, "assistant", reply, lang=lang)
+            self.memory.save_message(session_id, "assistant", reply, lang=lang, owner_id=owner_id)
             yield reply
             return
 
         if decision.intent == Intent.DIRECT_TOOL:
-            tool_res = self._run_direct_tool(text, device_id=device_id, confirmed=confirmed)
+            tool_res = self._run_direct_tool(text, device_id=device_id, confirmed=confirmed, owner_id=owner_id)
             if tool_res is not None:
                 _, reply = tool_res
-                self.memory.save_message(session_id, "assistant", reply, lang=lang)
+                self.memory.save_message(session_id, "assistant", reply, lang=lang, owner_id=owner_id)
                 yield reply
                 return
 
-        if decision.intent == Intent.AGENT_PLAN:
+        if decision.intent == Intent.AGENT_PLAN and owner_id == "owner":
             plan_reply = self._run_agent_plan(text, decision.model, device_id=device_id, confirmed=confirmed)
             if plan_reply is not None:
-                self.memory.save_message(session_id, "assistant", plan_reply, lang=lang)
+                self.memory.save_message(session_id, "assistant", plan_reply, lang=lang, owner_id=owner_id)
                 yield plan_reply
                 return
 
-        messages = self._build_messages(text, session_id, lang, context=context)
+        messages = self._build_messages(text, session_id, lang, context=context, owner_id=owner_id)
         chunks: list[str] = []
         try:
             for token in self.llm.stream(model=decision.model, messages=messages):
@@ -506,4 +591,4 @@ class JarvisOrchestrator:
 
         final = "".join(chunks).strip()
         if final:
-            self.memory.save_message(session_id, "assistant", final, lang=lang)
+            self.memory.save_message(session_id, "assistant", final, lang=lang, owner_id=owner_id)

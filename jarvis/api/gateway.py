@@ -243,8 +243,8 @@ class FeedbackRequest(BaseModel):
 def submit_feedback(req: FeedbackRequest, user_id: str = Depends(verify_bearer_token)):
     orch = get_orchestrator()
     scoped_sid = _scope_session(user_id, req.session_id)
-    fid = orch.memory.save_feedback(scoped_sid, req.reply_text, req.rating, req.note)
-    return {"id": fid, "summary": orch.memory.get_feedback_summary()}
+    fid = orch.memory.save_feedback(scoped_sid, req.reply_text, req.rating, req.note, owner_id=user_id)
+    return {"id": fid, "summary": orch.memory.get_feedback_summary(owner_id=user_id)}
 
 
 @app.get("/api/v1/notes")
@@ -323,7 +323,7 @@ def chat(req: ChatRequest, user_id: str = Depends(verify_bearer_token)):
     try:
         orch = get_orchestrator()
         scoped_sid = _scope_session(user_id, req.session_id)
-        res = orch.handle_text(req.text, session_id=scoped_sid)
+        res = orch.handle_text(req.text, session_id=scoped_sid, owner_id=user_id, device_id=f"web:{user_id}")
         return {"reply": res.text, "lang": res.lang, "intent": res.intent.value, "model": res.model}
     finally:
         _concurrency_sem.release()
@@ -341,7 +341,7 @@ def ask_stream(req: ChatRequest, user_id: str = Depends(verify_bearer_token)):
 
     def _guarded_stream():
         try:
-            yield from orch.stream_text(req.text, session_id=scoped_sid)
+            yield from orch.stream_text(req.text, session_id=scoped_sid, owner_id=user_id, device_id=f"web:{user_id}")
         finally:
             _concurrency_sem.release()
 
