@@ -617,7 +617,11 @@ def parse_direct_command(
     if note_match and note_match.group(1).strip().lower() not in ("list", "show", "read", "dikhao"):
         return "add_note", {"text": note_match.group(1).strip()}
 
-    if re.search(r"\b(schedule|meetings?|calendar|aaj ka schedule|kal ki meeting)\b", cmd):
+    # Only READ calendar schedule when the user is NOT trying to add/set/write a task or reminder!
+    is_schedule_write = bool(
+        re.search(r"\b(add|set|put|write|create|save|make|new|remind|reminder|to[- ]?do|todo|task)\b", cmd)
+    )
+    if re.search(r"\b(schedule|meetings?|calendar|aaj ka schedule|kal ki meeting)\b", cmd) and not is_schedule_write:
         is_tomorrow = bool(re.search(r"\b(tomorrow|kal)\b", cmd))
         return "get_schedule", {"tomorrow": is_tomorrow}
 
@@ -636,6 +640,15 @@ def parse_direct_command(
     if cancel_todo:
         tid = int(cancel_todo.group(1) or cancel_todo.group(2))
         return "cancel_todo", {"todo_id": tid}
+
+    # Natural voice phrasing: "add X to my to-do list" / "write X in to-do list"
+    todo_natural = re.match(
+        r"^(?:add|write|put|save)\s+(.+?)\s+(?:in|to|into|on)\s+(?:my\s+)?(?:to[- ]?do|todo|task)(?:\s+list)?\b",
+        norm_text,
+        re.IGNORECASE,
+    )
+    if todo_natural and todo_natural.group(1).strip():
+        return "add_todo", {"title": todo_natural.group(1).strip()}
 
     todo_match = re.match(
         r"^(?:add\s+to[- ]?do|to[- ]?do\s+add|to[- ]?do\s+(?:mein|me)\s+(?:add\s+karo|likho|add)|add\s+task|task\s+add|to[- ]?do)(?:\s*[:,-]\s*|\s+)(.+)",

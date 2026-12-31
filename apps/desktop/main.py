@@ -494,13 +494,11 @@ def launch_desktop_ui() -> None:
             safe_t = html.escape(text).replace("\n", "<br>")
             if sender == "You":
                 self.chat.append(
-                    f"<div style='padding:7px 12px;margin:5px 0;background:#1A2748;border-radius:10px;border-right:3px solid #818CF8;'>"
-                    f"<b>{safe_s}:</b> {safe_t}</div>"
+                    f"<p style='margin:6px 0;color:#E6EAF5;'><b style='color:#818CF8;'>{safe_s}:</b> {safe_t}</p>"
                 )
             else:
                 self.chat.append(
-                    f"<div style='padding:7px 12px;margin:5px 0;background:#111A33;border-radius:10px;border-left:3px solid #5EEAD4;'>"
-                    f"<b>{safe_s}:</b> {safe_t}</div>"
+                    f"<p style='margin:6px 0 10px 0;color:#D6DDF0;'><b style='color:#5EEAD4;'>{safe_s}:</b> {safe_t}</p>"
                 )
 
         def _notify_from_bg(self, msg: str) -> None:

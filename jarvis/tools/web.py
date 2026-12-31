@@ -37,8 +37,8 @@ class ResearchLibrary:
         self.saved_reports[topic.strip()] = report
 
 
-def search_duckduckgo(query: str, timeout: int = 10) -> list[SearchResult]:
-    """Fetch instant answer results with source citations."""
+def search_duckduckgo(query: str, timeout: int = 10, max_results: int = 3) -> list[SearchResult]:
+    """Fetch instant answer results with Wikipedia summary fallback and source citations."""
     resp = requests.get(
         "https://api.duckduckgo.com/",
         params={"q": query, "format": "json", "no_html": 1, "skip_disambig": 1},
@@ -61,7 +61,33 @@ def search_duckduckgo(query: str, timeout: int = 10) -> list[SearchResult]:
                 retrieved_at=now,
             )
         )
-    return results
+    if not results:
+        try:
+            wiki_title = quote(query.strip().replace(" ", "_"), safe="_")
+            wr = requests.get(
+                f"https://en.wikipedia.org/api/rest_v1/page/summary/{wiki_title}",
+                headers={"User-Agent": "JARVIS-AI-Assistant/3.2"},
+                timeout=min(timeout, 5),
+            )
+            if wr.ok:
+                wd = wr.json()
+                extract = (wd.get("extract") or "").strip()
+                if extract:
+                    page_url = (wd.get("content_urls", {}).get("desktop", {}) or {}).get(
+                        "page", "https://en.wikipedia.org"
+                    )
+                    results.append(
+                        SearchResult(
+                            title=wd.get("title") or query,
+                            url=validate_https_url(page_url),
+                            snippet=extract[:500],
+                            source="Wikipedia",
+                            retrieved_at=now,
+                        )
+                    )
+        except Exception:
+            pass
+    return results[:max_results]
 
 
 def get_weather_summary(city: str = "", timeout: int = 10) -> str:
