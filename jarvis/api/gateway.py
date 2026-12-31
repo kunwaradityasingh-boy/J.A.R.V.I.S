@@ -4,10 +4,12 @@ from __future__ import annotations
 
 import base64
 import binascii
+import hmac
 import os
+import re
 import threading
 from pathlib import Path
-from fastapi import Depends, FastAPI, Header, HTTPException, status
+from fastapi import Depends, FastAPI, Header, HTTPException, Request, status
 from fastapi.responses import FileResponse, HTMLResponse, Response, StreamingResponse
 from pydantic import BaseModel
 
@@ -20,6 +22,21 @@ from jarvis.vision.screen import analyze_image_bytes
 MAX_IMAGE_BYTES = 10 * 1024 * 1024  # 10 MB
 
 app = FastAPI(title="J.A.R.V.I.S. 3.1 Gateway")
+
+
+@app.middleware("http")
+async def add_security_headers(request: Request, call_next):
+    response = await call_next(request)
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["X-Frame-Options"] = "DENY"
+    response.headers["Referrer-Policy"] = "no-referrer"
+    response.headers["Permissions-Policy"] = "camera=(self), microphone=(self), geolocation=()"
+    if request.url.path.startswith("/api/"):
+        response.headers["Cache-Control"] = "no-store"
+    return response
+
+
+_SESSION_SAFE_RE = re.compile(r"[^a-zA-Z0-9_-]")
 _orchestrator: JarvisOrchestrator | None = None
 _rate_limiter = RateLimiter(
     max_requests=int(os.environ.get("JARVIS_API_RATE_LIMIT", "60")),
@@ -46,7 +63,7 @@ def _load_token_map() -> dict[str, str]:
 
 
 def _scope_session(user_id: str, session_id: str) -> str:
-    clean = (session_id or "web-default").strip()[:80]
+    clean = _SESSION_SAFE_RE.sub("", (session_id or "web-default").strip())[:64] or "web-default"
     if user_id == "owner":
         return clean
     return f"{user_id}:{clean}"
@@ -69,13 +86,25 @@ def verify_bearer_token(authorization: str | None = Header(default=None)) -> str
     if not authorization or not authorization.startswith("Bearer "):
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Missing Bearer token")
     token = authorization.removeprefix("Bearer ").strip()
-    user_id = token_map.get(token)
+    user_id: str | None = None
+    for candidate_tok, candidate_uid in token_map.items():
+        if hmac.compare_digest(token, candidate_tok):
+            user_id = candidate_uid
     if not user_id:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid token")
     if not _rate_limiter.allow(f"api:{user_id}"):
         raise HTTPException(
             status_code=status.HTTP_429_TOO_MANY_REQUESTS,
             detail="Rate limit exceeded. Please wait a moment.",
+        )
+    return user_id
+
+
+def _require_owner(user_id: str = Depends(verify_bearer_token)) -> str:
+    if user_id != "owner":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Owner token required for host PC data.",
         )
     return user_id
 
@@ -156,7 +185,7 @@ def logo_svg():
 
 
 @app.get("/api/v1/system/metrics")
-def system_metrics(_token: str = Depends(verify_bearer_token)):
+def system_metrics(_user: str = Depends(_require_owner)):
     from jarvis.tools.system import get_system_metrics
 
     orch = get_orchestrator()
@@ -167,7 +196,7 @@ def system_metrics(_token: str = Depends(verify_bearer_token)):
 
 
 @app.get("/api/v1/productivity")
-def productivity(_token: str = Depends(verify_bearer_token)):
+def productivity(_user: str = Depends(_require_owner)):
     orch = get_orchestrator()
     return {
         "reminders": orch.memory.list_reminders(),
@@ -176,13 +205,13 @@ def productivity(_token: str = Depends(verify_bearer_token)):
 
 
 @app.get("/api/v1/notes")
-def list_notes(_token: str = Depends(verify_bearer_token)):
+def list_notes(_user: str = Depends(_require_owner)):
     orch = get_orchestrator()
     return {"notes": orch.memory.get_notes(limit=20)}
 
 
 @app.get("/api/v1/files")
-def list_files(q: str = "", _token: str = Depends(verify_bearer_token)):
+def list_files(q: str = "", _user: str = Depends(_require_owner)):
     from jarvis.tools.file_finder import default_search_roots, find_safe_files
 
     orch = get_orchestrator()

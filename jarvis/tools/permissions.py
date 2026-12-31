@@ -22,20 +22,38 @@ DEFAULT_ALLOWED_APPS = frozenset({"chrome", "code", "notepad", "calc", "explorer
 
 
 def validate_https_url(url: str) -> str:
-    """Ensure URLs use http(s) and do not target private, loopback, or link-local IPs."""
-    parsed = urlparse(url.strip())
+    """Ensure URLs use http(s), no embedded credentials, and do not target private/loopback/link-local IPs."""
+    raw = url.strip()
+    parsed = urlparse(raw)
     if parsed.scheme not in ("http", "https") or not parsed.netloc:
         raise PermissionDeniedError(f"Blocked unsafe URL: {url!r}")
-    host = (parsed.hostname or "").lower()
-    if host in ("localhost", "127.0.0.1", "::1", "0.0.0.0"):
+    if parsed.username is not None or parsed.password is not None:
+        raise PermissionDeniedError(f"Blocked URL with embedded credentials: {url!r}")
+    host = (parsed.hostname or "").lower().rstrip(".")
+    if (
+        not host
+        or host in ("localhost", "127.0.0.1", "::1", "0.0.0.0")
+        or host.endswith(".localhost")
+        or host.startswith("0x7f")
+        or host.startswith("127.")
+    ):
         raise PermissionDeniedError(f"Blocked loopback/local host: {host!r}")
     try:
         ip = ipaddress.ip_address(host)
-        if ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_reserved:
+        mapped = getattr(ip, "ipv4_mapped", None)
+        check_ip = mapped if mapped is not None else ip
+        if (
+            check_ip.is_private
+            or check_ip.is_loopback
+            or check_ip.is_link_local
+            or check_ip.is_reserved
+            or check_ip.is_unspecified
+            or check_ip.is_multicast
+        ):
             raise PermissionDeniedError(f"Blocked non-public IP: {host!r}")
     except ValueError:
         pass  # Domain name, not a raw IP literal
-    return url.strip()
+    return raw
 
 
 class PermissionGuard:

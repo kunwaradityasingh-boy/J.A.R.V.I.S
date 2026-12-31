@@ -35,10 +35,13 @@ def find_safe_files(query: str, roots: list[Path], limit: int = 10) -> list[Path
         for path in resolved_root.rglob("*"):
             if not path.is_file():
                 continue
-            if path.suffix.lower() not in ALLOWED_OPEN_EXTENSIONS:
+            resolved_path = path.resolve()
+            if resolved_path != resolved_root and resolved_root not in resolved_path.parents:
                 continue
-            if needle in path.name.lower():
-                matches.append(path.resolve())
+            if resolved_path.suffix.lower() not in ALLOWED_OPEN_EXTENSIONS:
+                continue
+            if needle in resolved_path.name.lower():
+                matches.append(resolved_path)
                 if len(matches) >= limit:
                     return matches
     return matches
