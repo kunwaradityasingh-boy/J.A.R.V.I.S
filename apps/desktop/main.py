@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import importlib.util
 import os
 import threading
 import webbrowser
@@ -15,6 +16,16 @@ from jarvis.tools.system import get_system_metrics
 
 THEME_PATH = Path(__file__).resolve().parent / "themes" / "dark.qss"
 LOGO_PATH = Path(__file__).resolve().parents[2] / "design" / "jarvis_logo.svg"
+_LEGACY_JARVIS_PATH = Path(__file__).resolve().parents[2] / "jarvis.py"
+
+
+def _load_legacy_voice():
+    """Load root jarvis.py without being shadowed by the jarvis/ package."""
+    spec = importlib.util.spec_from_file_location("jarvis_legacy_hud", _LEGACY_JARVIS_PATH)
+    mod = importlib.util.module_from_spec(spec)
+    assert spec and spec.loader
+    spec.loader.exec_module(mod)
+    return mod
 
 
 class OrbState(str, Enum):
@@ -143,6 +154,9 @@ def launch_desktop_ui() -> None:
                 self.setWindowIcon(QIcon(str(LOGO_PATH)))
 
             self.orchestrator = JarvisOrchestrator()
+            self.voice_mod = _load_legacy_voice()
+            self.speaker = self.voice_mod.init_speaker()
+            self.voice_enabled = True
             self.bridge = _Bridge()
             self.bridge.reply_ready.connect(self._on_reply)
             self.bridge.state_changed.connect(self._set_orb_state_text)
@@ -183,6 +197,10 @@ def launch_desktop_ui() -> None:
                 b = QPushButton(label)
                 b.clicked.connect(lambda _=False, c=cmd: self._dispatch(c))
                 left_l.addWidget(b)
+
+            self.voice_btn = QPushButton("Voice: On")
+            self.voice_btn.clicked.connect(self._toggle_voice)
+            left_l.addWidget(self.voice_btn)
 
             web_btn = QPushButton("Open Web App")
             web_btn.clicked.connect(
@@ -263,6 +281,28 @@ def launch_desktop_ui() -> None:
                 self.tray.setToolTip("J.A.R.V.I.S. 3.1")
                 self.tray.show()
 
+            self._speak_async("All systems online, Aditya Sir. How can I help you?")
+
+        def _toggle_voice(self) -> None:
+            self.voice_enabled = not self.voice_enabled
+            self.voice_btn.setText("Voice: On" if self.voice_enabled else "Voice: Off")
+            if not self.voice_enabled:
+                self.voice_mod.stop_speaking()
+
+        def _speak_async(self, text: str) -> None:
+            if not self.voice_enabled or not text.strip():
+                return
+
+            def _tts_worker() -> None:
+                self.bridge.state_changed.emit(OrbState.SPEAKING.value)
+                try:
+                    self.voice_mod.speak(self.speaker, text)
+                finally:
+                    if not self._stop_flag.is_set():
+                        self.bridge.state_changed.emit(OrbState.IDLE.value)
+
+            threading.Thread(target=_tts_worker, daemon=True).start()
+
         def _set_orb_state_text(self, state_name: str) -> None:
             st = OrbState(state_name)
             self.orb.set_state(st)
@@ -280,6 +320,7 @@ def launch_desktop_ui() -> None:
 
         def _emergency_stop(self) -> None:
             self._stop_flag.set()
+            self.voice_mod.stop_speaking()
             self.bridge.state_changed.emit(OrbState.STOPPED.value)
             self.chat.append("<b>J.A.R.V.I.S.:</b> Emergency stop activated.")
             if self.tray:
@@ -307,6 +348,7 @@ def launch_desktop_ui() -> None:
 
         def _on_reply(self, sender: str, text: str) -> None:
             self.chat.append(f"<b>{sender}:</b> {text}")
+            self._speak_async(text)
 
     app = QApplication([])
     qss = load_qss_theme()
