@@ -35,6 +35,19 @@ def clean_transcript(text: str) -> str:
     # Reject degenerate loops with tiny unique-char diversity
     if len(non_space) >= 16 and (len(set(non_space)) / len(non_space)) < 0.18:
         return ""
+    # Reject repeated word/syllable hallucination loops like "चे चे चे चे" or "तो तो तो तो"
+    words = cleaned.split()
+    if len(words) >= 6:
+        if len(set(words)) / len(words) < 0.35:
+            return ""
+        streak = 1
+        for i in range(1, len(words)):
+            if words[i].lower() == words[i - 1].lower():
+                streak += 1
+                if streak >= 4:
+                    return ""
+            else:
+                streak = 1
     return cleaned
 
 

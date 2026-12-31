@@ -12,6 +12,9 @@ def test_clean_transcript_drops_noise_and_symbol_loops():
     assert clean_transcript("a" * 25) == ""
     assert clean_transcript("   ") == ""
     assert clean_transcript("?? ## **") == ""
+    assert clean_transcript("चे चे चे चे चे चे चे") == ""
+    assert clean_transcript("तो तो तो तो तो तो") == ""
+    assert clean_transcript("अज़ा अज़ा अज़ा अज़ा अज़ा अज़ा") == ""
 
 
 def test_clean_transcript_keeps_valid_english_hinglish_and_hindi():
