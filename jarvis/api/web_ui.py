@@ -289,6 +289,19 @@ function switchView(name) {
   }
 })();
 
+function getSessionId() {
+  try {
+    let sid = sessionStorage.getItem('jarvis-session-id');
+    if (!sid) {
+      sid = 'web-' + Math.random().toString(36).slice(2, 10) + '-' + Date.now().toString(36);
+      sessionStorage.setItem('jarvis-session-id', sid);
+    }
+    return sid;
+  } catch (_) {
+    return 'web-default';
+  }
+}
+
 function getApiToken() {
   try { return sessionStorage.getItem('jarvis-api-token') || ''; } catch (_) { return ''; }
 }
@@ -514,7 +527,7 @@ async function send() {
     const res = await fetch('/api/v1/ask_stream', {
       method:'POST',
       headers:{'Content-Type':'application/json', 'Authorization':'Bearer ' + token},
-      body:JSON.stringify({text, session_id:'web-default'}),
+      body:JSON.stringify({text, session_id:getSessionId()}),
       signal:activeController.signal
     });
     if (!res.ok) {

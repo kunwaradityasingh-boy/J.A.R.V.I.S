@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import re
+import threading
 from dataclasses import dataclass
 from typing import Any, Callable, Iterator
 
@@ -88,7 +89,19 @@ class JarvisOrchestrator:
             )
         self.router = router or IntentRouter()
         self.llm = llm or OllamaClient(host=self.config.ollama_host)
-        self.quiz = ExamQuizSession(self.rag)
+        self._quiz_lock = threading.Lock()
+        self._quiz_sessions: dict[str, ExamQuizSession] = {"default": ExamQuizSession(self.rag)}
+
+    @property
+    def quiz(self) -> ExamQuizSession:
+        """Backward-compatible access to the default ExamQuizSession."""
+        return self._get_quiz_session("default")
+
+    def _get_quiz_session(self, session_id: str) -> ExamQuizSession:
+        with self._quiz_lock:
+            if session_id not in self._quiz_sessions:
+                self._quiz_sessions[session_id] = ExamQuizSession(self.rag)
+            return self._quiz_sessions[session_id]
 
     @staticmethod
     def _is_telegram_device(device_id: str) -> bool:
@@ -259,16 +272,17 @@ class JarvisOrchestrator:
         except LLMConnectionError:
             return f"[{self.config.ollama_model} | {lang}] Local LLM is offline right now, Aditya Sir."
 
-    def _handle_quiz_turn(self, text: str) -> str | None:
+    def _handle_quiz_turn(self, text: str, session_id: str = "default") -> str | None:
+        quiz = self._get_quiz_session(session_id)
         norm = normalize_devanagari_command(text).lower().strip()
         if _QUIZ_STOP_RE.search(norm):
-            return self.quiz.stop()
-        if self.quiz.active:
-            return self.quiz.submit_answer(norm)
+            return quiz.stop()
+        if quiz.active:
+            return quiz.submit_answer(norm)
         if _QUIZ_START_RE.search(norm):
             m = re.search(r"\b(?:on|about|from)\s+(.+)", text, re.IGNORECASE)
             topic = m.group(1).strip() if m else ""
-            return self.quiz.start(topic)
+            return quiz.start(topic)
         return None
 
     def handle_text(
@@ -297,7 +311,7 @@ class JarvisOrchestrator:
             self.memory.save_message(session_id, "assistant", reply, lang=lang)
             return OrchestratorResponse(text=reply, lang=lang, intent=decision.intent, model=decision.model)
 
-        quiz_reply = self._handle_quiz_turn(text)
+        quiz_reply = self._handle_quiz_turn(text, session_id=session_id)
         if quiz_reply is not None:
             self.memory.save_message(session_id, "assistant", quiz_reply, lang=lang)
             return OrchestratorResponse(
@@ -374,7 +388,7 @@ class JarvisOrchestrator:
             yield reply
             return
 
-        quiz_reply = self._handle_quiz_turn(text)
+        quiz_reply = self._handle_quiz_turn(text, session_id=session_id)
         if quiz_reply is not None:
             self.memory.save_message(session_id, "assistant", quiz_reply, lang=lang)
             yield quiz_reply

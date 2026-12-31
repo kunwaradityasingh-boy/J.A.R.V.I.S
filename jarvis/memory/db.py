@@ -20,9 +20,21 @@ class MemoryStore:
     def __init__(self, db_path: Path | str):
         self.db_path = Path(db_path)
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
-        self._conn = sqlite3.connect(str(self.db_path), check_same_thread=False)
+        self._conn = sqlite3.connect(
+            str(self.db_path),
+            check_same_thread=False,
+            timeout=10.0,
+        )
         self._lock = threading.Lock()
+        self._configure_concurrency()
         self._init_schema()
+
+    def _configure_concurrency(self) -> None:
+        """Enable SQLite WAL mode and busy timeout for safe concurrent multi-user access."""
+        with self._lock:
+            self._conn.execute("PRAGMA journal_mode=WAL")
+            self._conn.execute("PRAGMA synchronous=NORMAL")
+            self._conn.execute("PRAGMA busy_timeout=10000")
 
     def _init_schema(self) -> None:
         with self._lock:

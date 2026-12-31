@@ -5,6 +5,7 @@ from __future__ import annotations
 import base64
 import binascii
 import os
+import threading
 from pathlib import Path
 from fastapi import Depends, FastAPI, Header, HTTPException, status
 from fastapi.responses import FileResponse, HTMLResponse, Response, StreamingResponse
@@ -13,12 +14,42 @@ from pydantic import BaseModel
 from jarvis.api.web_ui import HTML_PAGE
 from jarvis.core.exceptions import LLMConnectionError
 from jarvis.core.orchestrator import JarvisOrchestrator
+from jarvis.security.auth import RateLimiter
 from jarvis.vision.screen import analyze_image_bytes
 
 MAX_IMAGE_BYTES = 10 * 1024 * 1024  # 10 MB
 
-app = FastAPI(title="J.A.R.V.I.S. 3.0 Gateway")
+app = FastAPI(title="J.A.R.V.I.S. 3.1 Gateway")
 _orchestrator: JarvisOrchestrator | None = None
+_rate_limiter = RateLimiter(
+    max_requests=int(os.environ.get("JARVIS_API_RATE_LIMIT", "60")),
+    window_sec=60.0,
+)
+_max_concurrent = max(1, int(os.environ.get("JARVIS_MAX_CONCURRENT_REQUESTS", "8")))
+_concurrency_sem = threading.BoundedSemaphore(_max_concurrent)
+
+
+def _load_token_map() -> dict[str, str]:
+    """Return {token: user_id} from JARVIS_API_TOKEN and optional JARVIS_MULTI_USER_TOKENS."""
+    mapping: dict[str, str] = {}
+    multi = os.environ.get("JARVIS_MULTI_USER_TOKENS", "").strip()
+    if multi:
+        for entry in multi.split(","):
+            if ":" in entry:
+                user_id, tok = entry.split(":", 1)
+                if user_id.strip() and tok.strip():
+                    mapping[tok.strip()] = user_id.strip()
+    owner_tok = os.environ.get("JARVIS_API_TOKEN", "").strip()
+    if owner_tok:
+        mapping[owner_tok] = "owner"
+    return mapping
+
+
+def _scope_session(user_id: str, session_id: str) -> str:
+    clean = (session_id or "web-default").strip()[:80]
+    if user_id == "owner":
+        return clean
+    return f"{user_id}:{clean}"
 
 
 def get_orchestrator() -> JarvisOrchestrator:
@@ -29,8 +60,8 @@ def get_orchestrator() -> JarvisOrchestrator:
 
 
 def verify_bearer_token(authorization: str | None = Header(default=None)) -> str:
-    expected = os.environ.get("JARVIS_API_TOKEN", "").strip()
-    if not expected:
+    token_map = _load_token_map()
+    if not token_map:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="JARVIS_API_TOKEN is not configured on the server",
@@ -38,9 +69,15 @@ def verify_bearer_token(authorization: str | None = Header(default=None)) -> str
     if not authorization or not authorization.startswith("Bearer "):
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Missing Bearer token")
     token = authorization.removeprefix("Bearer ").strip()
-    if token != expected:
+    user_id = token_map.get(token)
+    if not user_id:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid token")
-    return token
+    if not _rate_limiter.allow(f"api:{user_id}"):
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail="Rate limit exceeded. Please wait a moment.",
+        )
+    return user_id
 
 
 class ChatRequest(BaseModel):
@@ -54,7 +91,7 @@ class VisionRequest(BaseModel):
 
 
 @app.post("/api/v1/vision/analyze")
-def vision_analyze(req: VisionRequest, _token: str = Depends(verify_bearer_token)):
+def vision_analyze(req: VisionRequest, _user: str = Depends(verify_bearer_token)):
     raw_b64 = req.image_base64.strip()
     if "," in raw_b64 and raw_b64.startswith("data:"):
         raw_b64 = raw_b64.split(",", 1)[1]
@@ -65,8 +102,13 @@ def vision_analyze(req: VisionRequest, _token: str = Depends(verify_bearer_token
     if not image_bytes or len(image_bytes) > MAX_IMAGE_BYTES:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Image is empty or exceeds 10 MB limit")
 
-    cfg = get_orchestrator().config
+    if not _concurrency_sem.acquire(timeout=2.0):
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Server is busy handling other requests. Please retry shortly.",
+        )
     try:
+        cfg = get_orchestrator().config
         reply = analyze_image_bytes(
             image_bytes,
             question=req.question.strip() or "Describe this image.",
@@ -78,6 +120,8 @@ def vision_analyze(req: VisionRequest, _token: str = Depends(verify_bearer_token
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail=f"Vision model '{cfg.ollama_vision_model}' unavailable: {exc}",
         ) from exc
+    finally:
+        _concurrency_sem.release()
     return {"reply": reply, "model": cfg.ollama_vision_model}
 
 
@@ -89,10 +133,11 @@ def root():
 @app.get("/api/v1/info")
 def info():
     return {
-        "service": "J.A.R.V.I.S. 3.0 API Gateway",
+        "service": "J.A.R.V.I.S. 3.1 API Gateway",
         "health": "/health",
         "chat": "/api/v1/chat",
         "ask_stream": "/api/v1/ask_stream",
+        "max_concurrent_requests": _max_concurrent,
     }
 
 
@@ -163,16 +208,35 @@ def health():
 
 
 @app.post("/api/v1/chat")
-def chat(req: ChatRequest, _token: str = Depends(verify_bearer_token)):
-    orch = get_orchestrator()
-    res = orch.handle_text(req.text, session_id=req.session_id)
-    return {"reply": res.text, "lang": res.lang, "intent": res.intent.value, "model": res.model}
+def chat(req: ChatRequest, user_id: str = Depends(verify_bearer_token)):
+    if not _concurrency_sem.acquire(timeout=2.0):
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Server is busy handling other requests. Please retry shortly.",
+        )
+    try:
+        orch = get_orchestrator()
+        scoped_sid = _scope_session(user_id, req.session_id)
+        res = orch.handle_text(req.text, session_id=scoped_sid)
+        return {"reply": res.text, "lang": res.lang, "intent": res.intent.value, "model": res.model}
+    finally:
+        _concurrency_sem.release()
 
 
 @app.post("/api/v1/ask_stream")
-def ask_stream(req: ChatRequest, _token: str = Depends(verify_bearer_token)):
+def ask_stream(req: ChatRequest, user_id: str = Depends(verify_bearer_token)):
+    if not _concurrency_sem.acquire(timeout=2.0):
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Server is busy handling other requests. Please retry shortly.",
+        )
     orch = get_orchestrator()
-    return StreamingResponse(
-        orch.stream_text(req.text, session_id=req.session_id),
-        media_type="text/plain",
-    )
+    scoped_sid = _scope_session(user_id, req.session_id)
+
+    def _guarded_stream():
+        try:
+            yield from orch.stream_text(req.text, session_id=scoped_sid)
+        finally:
+            _concurrency_sem.release()
+
+    return StreamingResponse(_guarded_stream(), media_type="text/plain")
