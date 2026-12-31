@@ -14,7 +14,7 @@
   <img src="https://img.shields.io/badge/Python-3.11%2B-35D6F2?logo=python&logoColor=white" alt="Python 3.11+" />
   <img src="https://img.shields.io/badge/Platform-Windows%2011-0078D4?logo=windows&logoColor=white" alt="Windows 11" />
   <img src="https://img.shields.io/badge/LLM-Ollama%20Local-8275FF" alt="Ollama Local" />
-  <img src="https://img.shields.io/badge/Tests-96%20Passing-35C98A" alt="Tests Passing" />
+  <img src="https://img.shields.io/badge/Tests-104%20Passing-35C98A" alt="Tests Passing" />
   <img src="https://img.shields.io/badge/License-MIT-F4F7FC" alt="MIT License" />
 </p>
 
@@ -58,7 +58,7 @@ flowchart LR
 | `jarvis/api/` | Authenticated FastAPI gateway (`GET /` serves the redesigned HTML Web UI with live metrics, voice orb & wave bars, sidebar & responsive drawer; `/api/v1/system/metrics`, `/api/v1/productivity`, `/api/v1/notes`, `/api/v1/files`, `/api/v1/chat`, `/api/v1/ask_stream`, `/api/v1/vision/analyze`, `/logo.svg`, `/favicon.ico`) |
 | `scripts/` | Single-command launcher (`run_jarvis.py` via `.\run.ps1`), Telegram long-polling runner (`run_telegram.py`), `backup.py` |
 | `design/` | Official SVG logo (`jarvis_logo.svg`, mirrored at `assets/brand/jarvis_icon.svg` for favicon) |
-| `tests/` | 96 passing `pytest` tests covering core, brain, voice, memory, study mode, quiz, Phases 0–6, Telegram security, LLM tool calling, and redesigned Web UI |
+| `tests/` | 104 passing `pytest` tests covering core, brain, voice, memory, study mode, quiz, Phases 0–6, Telegram security, LLM tool calling, multi-user scaling, and redesigned Web UI |
 | `apps/` | **Scaffolds only** (not yet full apps): React + TypeScript (`apps/web`), PySide6 (`apps/desktop`), Kotlin Android (`apps/android`) |
 
 ---
@@ -93,6 +93,10 @@ Make sure [Ollama](https://ollama.com/) is running (`qwen2.5:3b` pulled), then:
 [Environment]::SetEnvironmentVariable("JARVIS_DATA_DIR", "C:\Users\<you>\JarvisData", "User")
 [Environment]::SetEnvironmentVariable("JARVIS_BARGE_IN", "1", "User") # Optional hands-free voice barge-in (default: 0)
 [Environment]::SetEnvironmentVariable("JARVIS_LLM_TOOLS", "1", "User") # Optional Ollama tool calling (default: 0, confirms app/URL)
+# Optional multi-user API scaling:
+# JARVIS_MULTI_USER_TOKENS="alice:tok-a,bob:tok-b"
+# JARVIS_API_RATE_LIMIT="60"
+# JARVIS_MAX_CONCURRENT_REQUESTS="8"
 [Environment]::SetEnvironmentVariable("TELEGRAM_BOT_TOKEN", "<your_botfather_token>", "User")
 [Environment]::SetEnvironmentVariable("TELEGRAM_ALLOWED_CHAT_ID", "<your_numeric_chat_id>", "User")
 ```
