@@ -59,6 +59,10 @@ _QUIZ_STOP_RE = re.compile(
     r"\b(stop quiz|quit quiz|end quiz|quiz stop|quiz band)\b",
     re.IGNORECASE,
 )
+_ADD_LAST_LIST_TO_TODO_RE = re.compile(
+    r"\b(add|put|save)\b.*\b(list|points?|items?|these|those|above)\b.*\b(to[- ]?do|todo|tasks?)\b",
+    re.IGNORECASE,
+)
 
 
 def is_study_query(text: str) -> bool:
@@ -302,6 +306,33 @@ class JarvisOrchestrator:
             return quiz.start(topic)
         return None
 
+    def _add_last_list_to_todos(self, session_id: str) -> str | None:
+        """If the user asks to save the previous assistant list into to-dos, persist every item in SQLite."""
+        history = self.memory.load_session_messages(session_id, limit=8)
+        last_assistant = ""
+        for msg in reversed(history):
+            if msg.get("role") == "assistant" and msg.get("content", "").strip():
+                last_assistant = msg["content"]
+                break
+        if not last_assistant:
+            return None
+        items: list[str] = []
+        for line in last_assistant.splitlines():
+            m = re.match(r"^\s*(?:\d+[.)]|[-*•])\s+(.+?)\s*$", line)
+            if not m:
+                continue
+            cleaned = re.sub(r"\*\*", "", m.group(1)).split(":", 1)[0].strip()
+            if cleaned and len(cleaned) <= 120:
+                items.append(cleaned)
+        if not items:
+            return None
+        saved_ids = [self.memory.add_todo(item) for item in items[:15]]
+        return (
+            f"Saved {len(saved_ids)} items from the previous list into your to-do list, Aditya Sir: "
+            + ", ".join(items[:15])
+            + "."
+        )
+
     def handle_text(
         self,
         text: str,
@@ -342,6 +373,14 @@ class JarvisOrchestrator:
             return OrchestratorResponse(
                 text=reply, lang=lang, intent=Intent.CHAT, model=decision.model
             )
+
+        if _ADD_LAST_LIST_TO_TODO_RE.search(text):
+            batch_reply = self._add_last_list_to_todos(session_id)
+            if batch_reply is not None:
+                self.memory.save_message(session_id, "assistant", batch_reply, lang=lang)
+                return OrchestratorResponse(
+                    text=batch_reply, lang=lang, intent=Intent.DIRECT_TOOL, model=decision.model, tool_used="add_todo_batch"
+                )
 
         if decision.intent != Intent.AGENT_PLAN and is_study_query(text):
             reply = self.study_qa(text, lang=lang)
@@ -417,6 +456,13 @@ class JarvisOrchestrator:
             self.memory.save_message(session_id, "assistant", reply, lang=lang)
             yield reply
             return
+
+        if _ADD_LAST_LIST_TO_TODO_RE.search(text):
+            batch_reply = self._add_last_list_to_todos(session_id)
+            if batch_reply is not None:
+                self.memory.save_message(session_id, "assistant", batch_reply, lang=lang)
+                yield batch_reply
+                return
 
         if decision.intent != Intent.AGENT_PLAN and is_study_query(text):
             reply = self.study_qa(text, lang=lang)
