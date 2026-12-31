@@ -38,6 +38,7 @@ def main() -> int:
         "JARVIS_DATA_DIR",
         "JARVIS_BARGE_IN",
         "JARVIS_LLM_TOOLS",
+        "JARVIS_VISION_MODEL",
         "TELEGRAM_BOT_TOKEN",
         "TELEGRAM_ALLOWED_CHAT_ID",
     )

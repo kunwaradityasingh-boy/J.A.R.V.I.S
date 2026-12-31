@@ -76,7 +76,7 @@ class JarvisConfig:
             logs_dir=data_dir / "logs",
             ollama_host=ollama_host,
             ollama_model=os.environ.get("JARVIS_OLLAMA_MODEL", preset["ollama_model"]),
-            ollama_vision_model=os.environ.get("JARVIS_VISION_MODEL", "llava"),
+            ollama_vision_model=os.environ.get("JARVIS_VISION_MODEL", "moondream"),
             whisper_model_size=os.environ.get("JARVIS_WHISPER_SIZE", preset["whisper_model_size"]),
             max_history_messages=int(os.environ.get("JARVIS_MAX_HISTORY", "20")),
             max_agent_steps=int(os.environ.get("JARVIS_MAX_AGENT_STEPS", "5")),

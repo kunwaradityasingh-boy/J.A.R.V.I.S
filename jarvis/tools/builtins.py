@@ -336,19 +336,31 @@ def register_builtin_tools(
         cfg = get_config()
         try:
             img = ImageGrab.grab()
+            shots_dir = cfg.data_dir / "screenshots"
+            shots_dir.mkdir(parents=True, exist_ok=True)
+            shot_path = shots_dir / f"screenshot_{datetime.now().strftime('%Y%m%d_%H%M%S')}.png"
+            img.save(shot_path, format="PNG")
+        except Exception as exc:
+            return f"Unable to capture screen right now, Aditya Sir: {exc}"
+
+        try:
             img.thumbnail((1280, 720))
             buf = io.BytesIO()
             img.save(buf, format="PNG")
-            return analyze_image_bytes(
+            analysis = analyze_image_bytes(
                 buf.getvalue(),
                 question=question,
                 model=cfg.ollama_vision_model,
                 ollama_host=cfg.ollama_host,
             )
-        except LLMConnectionError as exc:
-            return f"Vision model '{cfg.ollama_vision_model}' is unavailable right now, Aditya Sir: {exc}"
+            return f"Screenshot saved to {shot_path.name}. {analysis}"
+        except LLMConnectionError:
+            return (
+                f"Screenshot saved to {shot_path}, Aditya Sir. "
+                f"(Vision model '{cfg.ollama_vision_model}' is not installed yet — run 'ollama pull moondream' to describe it.)"
+            )
         except Exception as exc:
-            return f"Unable to capture screen right now, Aditya Sir: {exc}"
+            return f"Screenshot saved to {shot_path}, Aditya Sir. Vision analysis skipped: {exc}"
 
     def _find_files(query: str) -> str:
         from jarvis.core.config import get_config
