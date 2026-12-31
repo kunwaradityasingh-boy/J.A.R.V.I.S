@@ -16,6 +16,7 @@ from jarvis.memory.db import MemoryStore
 from jarvis.tools.permissions import RiskTier, validate_https_url
 from jarvis.tools.registry import ToolRegistry
 from jarvis.tools.system import get_system_metrics, launch_allowlisted_app
+from jarvis.tools.live_data import get_crypto_price, get_exchange_rate, get_live_news
 from jarvis.tools.web import get_weather_summary, search_duckduckgo
 
 _DEVANAGARI_COMMAND_MAP = (
@@ -417,7 +418,28 @@ def register_builtin_tools(
     registry.register("call_info", RiskTier.READ_ONLY, _call_info, "Explain calling availability.")
     registry.register("unsupported_action", RiskTier.READ_ONLY, _unsupported_action, "Honest reply for unsupported actions.")
     registry.register("get_system_health", RiskTier.READ_ONLY, _system_health, "CPU/RAM/disk/battery status.")
+    def _live_news(query: str = "India") -> str:
+        try:
+            return get_live_news(query)
+        except Exception as err:
+            return f"Unable to fetch live news right now, Aditya Sir: {err}"
+
+    def _exchange_rate(base: str = "USD", target: str = "INR") -> str:
+        try:
+            return get_exchange_rate(base, target)
+        except Exception as err:
+            return f"Unable to fetch exchange rate right now, Aditya Sir: {err}"
+
+    def _crypto_price(coin: str = "bitcoin", currency: str = "inr") -> str:
+        try:
+            return get_crypto_price(coin, currency)
+        except Exception as err:
+            return f"Unable to fetch crypto price right now, Aditya Sir: {err}"
+
     registry.register("get_weather", RiskTier.READ_ONLY, _weather, "Live weather summary.")
+    registry.register("get_live_news", RiskTier.READ_ONLY, _live_news, "Live Google News RSS headlines.")
+    registry.register("get_exchange_rate", RiskTier.READ_ONLY, _exchange_rate, "Live currency exchange rate.")
+    registry.register("get_crypto_price", RiskTier.READ_ONLY, _crypto_price, "Live cryptocurrency price.")
     registry.register("search_web", RiskTier.READ_ONLY, _search_web, "DuckDuckGo instant answer / Google search.")
     registry.register("get_notes", RiskTier.READ_ONLY, _get_notes, "Read recent notes.")
     registry.register("get_schedule", RiskTier.READ_ONLY, _get_schedule, "Read today's or tomorrow's .ics calendar schedule.")
@@ -530,6 +552,19 @@ def parse_direct_command(
     if re.search(r"\b(weather|mausam)\b", cmd):
         city_match = re.search(r"\b(?:weather|mausam)\s+(?:in|of|at|for)\s+([a-zA-Z\s]+)", text, re.IGNORECASE)
         return "get_weather", {"city": city_match.group(1).strip() if city_match else ""}
+
+    if re.search(r"\b(live news|latest news|top news|aaj ki news|news headlines|headlines)\b", cmd):
+        topic_match = re.search(r"\bnews\s+(?:about|on|for|in)\s+([a-zA-Z0-9\s]+)", text, re.IGNORECASE)
+        return "get_live_news", {"query": topic_match.group(1).strip() if topic_match else "India"}
+
+    if re.search(r"\b(usd to inr|dollar rate|dollar price|exchange rate|rupee rate|euro to inr|eur to inr)\b", cmd):
+        base = "EUR" if "eur" in cmd or "euro" in cmd else "USD"
+        return "get_exchange_rate", {"base": base, "target": "INR"}
+
+    crypto_match = re.search(r"\b(bitcoin|btc|ethereum|eth|solana|sol|dogecoin|doge)\b", cmd)
+    if crypto_match and re.search(r"\b(price|rate|value|kitna|batao)\b", cmd):
+        vs = "usd" if "usd" in cmd or "dollar" in cmd else "inr"
+        return "get_crypto_price", {"coin": crypto_match.group(1).lower(), "currency": vs}
 
     if re.search(r"\b(open linkedin|open linkdin|linkedin kholo|linkdin kholo)\b", cmd):
         return "open_url", {"url": "https://www.linkedin.com"}
