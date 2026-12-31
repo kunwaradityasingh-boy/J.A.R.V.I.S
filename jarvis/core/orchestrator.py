@@ -278,7 +278,7 @@ class JarvisOrchestrator:
 
                 results = search_duckduckgo(text, max_results=2)
                 if results:
-                    web_ctx = "\n".join(f"- {r.title}: {r.snippet}" for r in results)
+                    web_ctx = "\n".join(f"- {r.title} ({r.source}): {r.snippet}" for r in results)
             except Exception:
                 web_ctx = ""
         sys_prompt = build_system_prompt(lang=lang)
@@ -289,7 +289,7 @@ class JarvisOrchestrator:
         if context.strip():
             parts.append(f"[Untrusted Context:\n{context.strip()[:1500]}]")
         if web_ctx:
-            parts.append(f"[Untrusted Web Context:\n{web_ctx[:900]}]")
+            parts.append(f"[Untrusted Web Context:\n{web_ctx[:1400]}]")
         if rag_ctx:
             parts.append(f"[Local Context:\n{rag_ctx[:500]}]")
         user_content = "\n\n".join(parts)
