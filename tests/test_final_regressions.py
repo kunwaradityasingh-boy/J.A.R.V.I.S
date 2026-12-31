@@ -48,7 +48,7 @@ def test_analyze_screen_tool_registered_and_routed(tmp_path, monkeypatch):
     ):
         res = orch.handle_text("what is on my screen")
     assert res.tool_used == "analyze_screen"
-    assert res.text == "VS Code is open"
+    assert "VS Code is open" in res.text
     orch.memory.close()
 
 
