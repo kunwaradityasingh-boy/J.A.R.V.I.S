@@ -75,7 +75,7 @@ def launch_desktop_ui() -> None:
     """Launch PySide6 futuristic HUD with animated orb, real metrics, and system tray."""
     try:
         from PySide6.QtCore import Qt, QTimer, Signal, QObject  # type: ignore
-        from PySide6.QtGui import QColor, QIcon, QPainter, QPen, QRadialGradient  # type: ignore
+        from PySide6.QtGui import QColor, QIcon, QKeySequence, QPainter, QPen, QRadialGradient, QShortcut  # type: ignore
         from PySide6.QtWidgets import (  # type: ignore
             QApplication,
             QFrame,
@@ -83,6 +83,7 @@ def launch_desktop_ui() -> None:
             QLabel,
             QLineEdit,
             QMenu,
+            QMessageBox,
             QProgressBar,
             QPushButton,
             QSystemTrayIcon,
@@ -97,6 +98,7 @@ def launch_desktop_ui() -> None:
 
     class _Bridge(QObject):
         reply_ready = Signal(str, str)
+        user_heard = Signal(str)
         state_changed = Signal(str)
 
     class JarvisOrbWidget(QWidget):
@@ -145,6 +147,18 @@ def launch_desktop_ui() -> None:
             painter.setPen(pen_inner)
             painter.drawArc(int(cx - 30), int(cy - 30), 60, 60, int(-self._phase * 1.4 * 16), 160 * 16)
 
+            # Audio wave pulse bars when listening/speaking
+            if self._state in (OrbState.LISTENING, OrbState.SPEAKING):
+                import math
+
+                bar_pen = QPen(color, 3.0)
+                bar_pen.setCapStyle(Qt.RoundCap)
+                painter.setPen(bar_pen)
+                for idx in range(-2, 3):
+                    x = int(cx + idx * 9)
+                    h = int(6 + 10 * abs(math.sin((self._phase / 20.0) + idx * 0.7)))
+                    painter.drawLine(x, int(cy - h), x, int(cy + h))
+
     class JarvisHUDWindow(QWidget):
         def __init__(self):
             super().__init__()
@@ -157,8 +171,11 @@ def launch_desktop_ui() -> None:
             self.voice_mod = _load_legacy_voice()
             self.speaker = self.voice_mod.init_speaker()
             self.voice_enabled = True
+            self.mic_active = False
+            self._mic_thread: threading.Thread | None = None
             self.bridge = _Bridge()
             self.bridge.reply_ready.connect(self._on_reply)
+            self.bridge.user_heard.connect(self._on_user_heard)
             self.bridge.state_changed.connect(self._set_orb_state_text)
             self._stop_flag = threading.Event()
 
@@ -197,6 +214,10 @@ def launch_desktop_ui() -> None:
                 b = QPushButton(label)
                 b.clicked.connect(lambda _=False, c=cmd: self._dispatch(c))
                 left_l.addWidget(b)
+
+            self.mic_btn = QPushButton("Mic: Off (Start Voice)")
+            self.mic_btn.clicked.connect(self._toggle_mic)
+            left_l.addWidget(self.mic_btn)
 
             self.voice_btn = QPushButton("Voice: On")
             self.voice_btn.clicked.connect(self._toggle_voice)
@@ -281,7 +302,69 @@ def launch_desktop_ui() -> None:
                 self.tray.setToolTip("J.A.R.V.I.S. 3.1")
                 self.tray.show()
 
+            self.shortcut_toggle = QShortcut(QKeySequence("Ctrl+Shift+J"), self)
+            self.shortcut_toggle.activated.connect(self._toggle_visibility)
+
             self._speak_async("All systems online, Aditya Sir. How can I help you?")
+
+        def _toggle_visibility(self) -> None:
+            if self.isVisible() and not self.isMinimized():
+                self.hide()
+            else:
+                self.showNormal()
+                self.raise_()
+                self.activateWindow()
+
+        def _toggle_mic(self) -> None:
+            self.mic_active = not self.mic_active
+            self.mic_btn.setText("Mic: Listening (Stop)" if self.mic_active else "Mic: Off (Start Voice)")
+            if self.mic_active and (self._mic_thread is None or not self._mic_thread.is_alive()):
+                self._mic_thread = threading.Thread(target=self._mic_loop, daemon=True)
+                self._mic_thread.start()
+            elif not self.mic_active:
+                self.bridge.state_changed.emit(OrbState.IDLE.value)
+
+        def _mic_loop(self) -> None:
+            try:
+                from faster_whisper import WhisperModel
+
+                self.bridge.reply_ready.emit("J.A.R.V.I.S.", "Loading voice recognition model...")
+                cfg = self.orchestrator.config
+                model = WhisperModel(
+                    cfg.whisper_model_size,
+                    device="cpu",
+                    compute_type="int8",
+                    download_root=str(cfg.models_dir),
+                )
+                dev_id, rate, ch = self.voice_mod.get_input_device_config()
+                self.bridge.reply_ready.emit("J.A.R.V.I.S.", "Voice mic active. Speak now, Aditya Sir.")
+                while self.mic_active:
+                    if self.voice_mod.IS_SPEAKING.is_set():
+                        threading.Event().wait(0.05)
+                        continue
+                    self.bridge.state_changed.emit(OrbState.LISTENING.value)
+                    audio = self.voice_mod.record_utterance(dev_id, rate, ch)
+                    if not self.mic_active or audio is None:
+                        continue
+                    self.bridge.state_changed.emit(OrbState.THINKING.value)
+                    text, _ = self.voice_mod.transcribe_audio(model, audio)
+                    if text and self.mic_active:
+                        self.bridge.user_heard.emit(text)
+            except Exception as exc:
+                self.mic_active = False
+                self.bridge.reply_ready.emit("J.A.R.V.I.S.", f"Mic unavailable: {exc}")
+                self.bridge.state_changed.emit(OrbState.IDLE.value)
+
+        def _on_user_heard(self, text: str) -> None:
+            self._dispatch(text)
+
+        def _confirm_sensitive(self, action_text: str) -> bool:
+            box = QMessageBox(self)
+            box.setWindowTitle("J.A.R.V.I.S. Permission Required")
+            box.setText(f"Approve this action?\n\n{action_text}")
+            box.setStandardButtons(QMessageBox.Yes | QMessageBox.No)
+            box.setDefaultButton(QMessageBox.No)
+            return box.exec() == QMessageBox.Yes
 
         def _toggle_voice(self) -> None:
             self.voice_enabled = not self.voice_enabled
@@ -320,6 +403,8 @@ def launch_desktop_ui() -> None:
 
         def _emergency_stop(self) -> None:
             self._stop_flag.set()
+            self.mic_active = False
+            self.mic_btn.setText("Mic: Off (Start Voice)")
             self.voice_mod.stop_speaking()
             self.bridge.state_changed.emit(OrbState.STOPPED.value)
             self.chat.append("<b>J.A.R.V.I.S.:</b> Emergency stop activated.")
