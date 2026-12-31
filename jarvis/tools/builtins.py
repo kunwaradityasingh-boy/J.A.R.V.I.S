@@ -49,6 +49,10 @@ _DEVANAGARI_COMMAND_MAP = (
     ("हटाओ", "cancel"),
     ("दिखाओ", "show"),
     ("लिस्ट", "list"),
+    ("शेड्यूल", "schedule"),
+    ("मीटिंग", "meeting"),
+    ("कल", "tomorrow"),
+    ("आज", "today"),
     ("स्क्रीन", "screen"),
     ("एरर", "error"),
     ("समझाओ", "samjhao"),
@@ -378,6 +382,12 @@ def register_builtin_tools(
             "I never send messages automatically."
         )
 
+    def _get_schedule(tomorrow: bool = False) -> str:
+        from jarvis.core.config import get_config
+        from jarvis.tools.calendar import format_schedule_summary
+
+        return format_schedule_summary(get_config().docs_dir, tomorrow=tomorrow)
+
     def _call_info() -> str:
         return (
             "Calling is not available on this PC yet, Aditya Sir. "
@@ -398,6 +408,7 @@ def register_builtin_tools(
     registry.register("get_weather", RiskTier.READ_ONLY, _weather, "Live weather summary.")
     registry.register("search_web", RiskTier.READ_ONLY, _search_web, "DuckDuckGo instant answer / Google search.")
     registry.register("get_notes", RiskTier.READ_ONLY, _get_notes, "Read recent notes.")
+    registry.register("get_schedule", RiskTier.READ_ONLY, _get_schedule, "Read today's or tomorrow's .ics calendar schedule.")
     registry.register(
         "get_time",
         RiskTier.READ_ONLY,
@@ -593,6 +604,10 @@ def parse_direct_command(
     )
     if note_match and note_match.group(1).strip().lower() not in ("list", "show", "read", "dikhao"):
         return "add_note", {"text": note_match.group(1).strip()}
+
+    if re.search(r"\b(schedule|meetings?|calendar|aaj ka schedule|kal ki meeting)\b", cmd):
+        is_tomorrow = bool(re.search(r"\b(tomorrow|kal)\b", cmd))
+        return "get_schedule", {"tomorrow": is_tomorrow}
 
     if re.search(r"\b(good morning|suprabhat|daily briefing)\b", cmd):
         return "daily_briefing", {}

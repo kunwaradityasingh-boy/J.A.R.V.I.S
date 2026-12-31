@@ -67,7 +67,7 @@ class IntentRouter:
         r"take a screenshot|screenshot|what(?:'s| is) on my screen|error on my screen|screen ka error|screen error|"
         r"find file|search file|file find|whatsapp draft|draft whatsapp|"
         r"save note|note save|add note|write note|note mein|note me|notes? likho|remember that|my notes|read notes|show notes|"
-        r"good morning|suprabhat|daily briefing|"
+        r"good morning|suprabhat|daily briefing|schedule|meeting|meetings|calendar|"
         r"list reminders|my reminders|show reminders|reminder list|cancel reminder|"
         r"add to[- ]?do|to[- ]?do add|to[- ]?do mein|to[- ]?do me|add task|task add|list todos|my todos|show todos|todo list|cancel todo|my tasks|show tasks|list tasks|"
         r"learn routine|"
@@ -102,6 +102,9 @@ class IntentRouter:
         elif self._AGENT_RE.search(lowered):
             intent = Intent.AGENT_PLAN
             reason = "multi-step marker detected"
+        elif re.search(r"\b(aaj ka schedule|kal ka schedule|kal ki meeting|today'?s? schedule|tomorrow'?s? schedule|my schedule|my meetings?)\b", lowered):
+            intent = Intent.DIRECT_TOOL
+            reason = "calendar schedule query detected"
         elif self._EXPLAIN_RE.search(lowered) or self._NON_MEDIA_PLAY_RE.search(lowered):
             intent = Intent.CHAT
             reason = "conversational/explanatory query"

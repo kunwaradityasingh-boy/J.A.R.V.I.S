@@ -1,31 +1,84 @@
-/* J.A.R.V.I.S. 3.0 Desktop Dark Theme (PySide6 QSS) */
+/* J.A.R.V.I.S. 3.1 Desktop Dark Theme (PySide6 QSS) */
 QWidget {
-  background-color: #080B12;
-  color: #F4F7FC;
+  background-color: #0B1020;
+  color: #E6EAF5;
   font-family: "Inter", "Segoe UI", sans-serif;
   font-size: 13px;
 }
 
 QFrame#panel, QFrame#card {
-  background-color: #101725;
-  border: 1px solid #1E293B;
+  background-color: #121A33;
+  border: 1px solid #1E2744;
   border-radius: 12px;
 }
 
+QLabel#muted {
+  color: #93A0C0;
+  font-size: 12px;
+}
+
+QLabel#title {
+  color: #E6EAF5;
+  font-size: 16px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+}
+
+QLineEdit, QTextEdit {
+  background-color: #0B1020;
+  color: #E6EAF5;
+  border: 1px solid #1E2744;
+  border-radius: 10px;
+  padding: 8px 12px;
+}
+
+QLineEdit:focus {
+  border-color: #5EEAD4;
+}
+
 QPushButton {
-  background-color: #151F30;
-  color: #F4F7FC;
-  border: 1px solid #1E293B;
+  background-color: #1E2744;
+  color: #E6EAF5;
+  border: 1px solid #1E2744;
   border-radius: 10px;
   padding: 8px 14px;
 }
 
 QPushButton:hover {
-  border-color: #35D6F2;
+  border-color: #5EEAD4;
+  color: #5EEAD4;
 }
 
 QPushButton#primary {
-  background-color: #35D6F2;
-  color: #080B12;
-  font-weight: 600;
+  background-color: #5EEAD4;
+  color: #0B1020;
+  border-color: #5EEAD4;
+  font-weight: 700;
+}
+
+QPushButton#danger {
+  background-color: transparent;
+  color: #F16B75;
+  border: 1px solid #F16B75;
+  font-weight: 700;
+}
+
+QPushButton#danger:hover {
+  background-color: #F16B75;
+  color: #0B1020;
+}
+
+QProgressBar {
+  background-color: #0B1020;
+  border: 1px solid #1E2744;
+  border-radius: 6px;
+  height: 10px;
+  text-align: center;
+  font-size: 10px;
+  color: #E6EAF5;
+}
+
+QProgressBar::chunk {
+  background-color: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #5EEAD4, stop:1 #818CF8);
+  border-radius: 5px;
 }
