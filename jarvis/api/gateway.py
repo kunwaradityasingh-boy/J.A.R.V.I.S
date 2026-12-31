@@ -7,19 +7,27 @@ import binascii
 import hmac
 import os
 import re
+import secrets
 import threading
+import time
 from pathlib import Path
-from fastapi import Depends, FastAPI, Header, HTTPException, Request, status
-from fastapi.responses import FileResponse, HTMLResponse, Response, StreamingResponse
+from fastapi import Cookie, Depends, FastAPI, Header, HTTPException, Request, status
+from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse, Response, StreamingResponse
 from pydantic import BaseModel
 
 from jarvis.api.web_ui import HTML_PAGE
 from jarvis.core.exceptions import LLMConnectionError
 from jarvis.core.orchestrator import JarvisOrchestrator
 from jarvis.security.auth import RateLimiter
+from jarvis.security.secrets import get_secret
 from jarvis.vision.screen import analyze_image_bytes
 
 MAX_IMAGE_BYTES = 10 * 1024 * 1024  # 10 MB
+_EXCHANGE_TTL_SEC = 60.0
+_SESSION_COOKIE_NAME = "jarvis_session"
+_exchange_codes: dict[str, tuple[str, float]] = {}
+_session_cookies: dict[str, tuple[str, float]] = {}
+_auth_lock = threading.Lock()
 
 app = FastAPI(title="J.A.R.V.I.S. 3.1 Gateway")
 
@@ -56,10 +64,54 @@ def _load_token_map() -> dict[str, str]:
                 user_id, tok = entry.split(":", 1)
                 if user_id.strip() and tok.strip():
                     mapping[tok.strip()] = user_id.strip()
-    owner_tok = os.environ.get("JARVIS_API_TOKEN", "").strip()
+    owner_tok = get_secret("JARVIS_API_TOKEN", "")
     if owner_tok:
         mapping[owner_tok] = "owner"
     return mapping
+
+
+def issue_exchange_code(user_id: str) -> str:
+    """Create a short-lived, single-use code redeemable for an HttpOnly session cookie."""
+    code = secrets.token_urlsafe(24)
+    with _auth_lock:
+        _exchange_codes[code] = (user_id, time.time() + _EXCHANGE_TTL_SEC)
+    return code
+
+
+def verify_bearer_token(
+    authorization: str | None = Header(default=None),
+    jarvis_session: str | None = Cookie(default=None),
+) -> str:
+    token_map = _load_token_map()
+    if not token_map:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="JARVIS_API_TOKEN is not configured on the server",
+        )
+    user_id: str | None = None
+    if authorization and authorization.startswith("Bearer "):
+        token = authorization.removeprefix("Bearer ").strip()
+        for candidate_tok, candidate_uid in token_map.items():
+            if hmac.compare_digest(token, candidate_tok):
+                user_id = candidate_uid
+    elif jarvis_session:
+        now = time.time()
+        with _auth_lock:
+            entry = _session_cookies.get(jarvis_session)
+            if entry and entry[1] >= now:
+                user_id = entry[0]
+            elif entry:
+                _session_cookies.pop(jarvis_session, None)
+    else:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Missing Bearer token")
+    if not user_id:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid token")
+    if not _rate_limiter.allow(f"api:{user_id}"):
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail="Rate limit exceeded. Please wait a moment.",
+        )
+    return user_id
 
 
 def _scope_session(user_id: str, session_id: str) -> str:
@@ -74,30 +126,6 @@ def get_orchestrator() -> JarvisOrchestrator:
     if _orchestrator is None:
         _orchestrator = JarvisOrchestrator()
     return _orchestrator
-
-
-def verify_bearer_token(authorization: str | None = Header(default=None)) -> str:
-    token_map = _load_token_map()
-    if not token_map:
-        raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="JARVIS_API_TOKEN is not configured on the server",
-        )
-    if not authorization or not authorization.startswith("Bearer "):
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Missing Bearer token")
-    token = authorization.removeprefix("Bearer ").strip()
-    user_id: str | None = None
-    for candidate_tok, candidate_uid in token_map.items():
-        if hmac.compare_digest(token, candidate_tok):
-            user_id = candidate_uid
-    if not user_id:
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid token")
-    if not _rate_limiter.allow(f"api:{user_id}"):
-        raise HTTPException(
-            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-            detail="Rate limit exceeded. Please wait a moment.",
-        )
-    return user_id
 
 
 def _require_owner(user_id: str = Depends(verify_bearer_token)) -> str:
@@ -244,6 +272,40 @@ def list_files(q: str = "", _user: str = Depends(_require_owner)):
                     if len(matches) >= 20:
                         break
     return {"files": [{"name": p.name, "folder": p.parent.name, "path": str(p)} for p in matches[:20]]}
+
+
+@app.get("/api/v1/audit/verify")
+def verify_audit(_user: str = Depends(_require_owner)):
+    ok, bad_id = get_orchestrator().memory.verify_audit_chain()
+    return {"intact": ok, "tampered_row_id": bad_id}
+
+
+@app.post("/api/v1/auth/code")
+def create_exchange_code(user_id: str = Depends(verify_bearer_token)):
+    code = issue_exchange_code(user_id)
+    return {"code": code, "exchange_url": f"/auth/exchange?code={code}", "expires_in": int(_EXCHANGE_TTL_SEC)}
+
+
+@app.get("/auth/exchange")
+def exchange_code(code: str):
+    now = time.time()
+    with _auth_lock:
+        entry = _exchange_codes.pop(code.strip(), None)
+    if not entry or entry[1] < now:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid or expired exchange code")
+    user_id = entry[0]
+    session_tok = secrets.token_urlsafe(32)
+    with _auth_lock:
+        _session_cookies[session_tok] = (user_id, now + 8 * 3600)
+    resp = RedirectResponse(url="/", status_code=status.HTTP_302_FOUND)
+    resp.set_cookie(
+        key=_SESSION_COOKIE_NAME,
+        value=session_tok,
+        httponly=True,
+        samesite="strict",
+        max_age=8 * 3600,
+    )
+    return resp
 
 
 @app.get("/health")

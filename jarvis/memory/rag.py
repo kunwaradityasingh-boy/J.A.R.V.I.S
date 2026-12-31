@@ -109,3 +109,27 @@ class LocalRAGv2:
         """Format retrieved chunks with explicit source/page citations."""
         chunks = self.search(question, top_k=top_k)
         return "\n\n".join(f"[{c.citation()}]\n{c.text}" for c in chunks)
+
+    def verify_answer_citations(self, answer: str, chunks: list[RagChunk]) -> dict[str, object]:
+        """Verify answer grounding against retrieved chunks and attach exact citations/quotes."""
+        if not chunks:
+            return {
+                "supported": False,
+                "citations": [],
+                "quotes": [],
+                "warning": "No supporting local documents found.",
+            }
+        ans_words = set(re.findall(r"[a-zA-Z0-9\u0900-\u097F]{4,}", answer.lower())) - _STOP_WORDS
+        chunk_words = set()
+        for c in chunks:
+            chunk_words |= set(re.findall(r"[a-zA-Z0-9\u0900-\u097F]{4,}", c.text.lower())) - _STOP_WORDS
+        overlap = ans_words & chunk_words
+        supported = bool(overlap) if ans_words else True
+        citations = list(dict.fromkeys(c.citation() for c in chunks))
+        quotes = [c.text[:160].strip() for c in chunks[:2]]
+        return {
+            "supported": supported,
+            "citations": citations,
+            "quotes": quotes,
+            "warning": "" if supported else "Answer contains claims not directly grounded in cited notes.",
+        }

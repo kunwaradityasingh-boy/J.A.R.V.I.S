@@ -26,16 +26,26 @@ class RouteDecision:
 
 
 class ModelRouter:
-    """Selects local Ollama or optional cloud/larger model based on task complexity."""
+    """Selects fast local model for chat/simple intents, larger model for complex planning/Hinglish."""
 
-    def __init__(self, default_local: str = "qwen2.5:3b", complex_model: str | None = None):
-        self.default_local = default_local
-        self.complex_model = complex_model or default_local
+    def __init__(self, default_local: str | None = None, complex_model: str | None = None):
+        import os
+
+        self.default_local = default_local or os.environ.get("JARVIS_OLLAMA_MODEL", "qwen2.5:3b")
+        self.complex_model = complex_model or os.environ.get("JARVIS_COMPLEX_MODEL", "") or self.default_local
 
     def select_model(self, text: str, intent: Intent) -> str:
-        """Pick lightweight local model for normal chat/tools, complex model for multi-step/code."""
-        if intent == Intent.AGENT_PLAN or len(text) > 400:
+        """Route multi-step plans, long inputs, or complex Hindi/Hinglish queries to complex_model."""
+        has_devanagari = any("\u0900" <= ch <= "\u097f" for ch in text)
+        if intent == Intent.AGENT_PLAN or len(text) > 300 or (has_devanagari and len(text) > 80):
             return self.complex_model
+        return self.default_local
+
+    def resolve_available_model(self, target: str, available_models: set[str] | list[str]) -> str:
+        """Automatically fall back to default_local if the larger model is not pulled."""
+        avail = {m.strip() for m in available_models if m.strip()}
+        if target in avail or not avail:
+            return target
         return self.default_local
 
 

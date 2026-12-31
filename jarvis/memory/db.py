@@ -2,12 +2,29 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import sqlite3
 import threading
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
+
+GENESIS_HASH = "0" * 64
+
+
+def _compute_audit_hash(
+    prev_hash: str,
+    device_id: str,
+    tool_name: str,
+    risk_tier: int,
+    args_json: str,
+    approved: int,
+    status: str,
+    ts: str,
+) -> str:
+    payload = f"{prev_hash}|{device_id}|{tool_name}|{risk_tier}|{args_json}|{approved}|{status}|{ts}"
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
 
 def _utc_now() -> str:
@@ -63,7 +80,9 @@ class MemoryStore:
                 "args_json TEXT NOT NULL, "
                 "approved INTEGER NOT NULL, "
                 "status TEXT NOT NULL, "
-                "ts TEXT NOT NULL)"
+                "ts TEXT NOT NULL, "
+                "prev_hash TEXT NOT NULL DEFAULT '', "
+                "entry_hash TEXT NOT NULL DEFAULT '')"
             )
             self._conn.execute(
                 "CREATE TABLE IF NOT EXISTS reminders ("
@@ -102,6 +121,15 @@ class MemoryStore:
         }
         if note_cols and "tags" not in note_cols:
             self._conn.execute("ALTER TABLE notes ADD COLUMN tags TEXT NOT NULL DEFAULT ''")
+
+        # 1b. Ensure existing audit_logs table gets hash-chain columns
+        audit_cols = {
+            row[1] for row in self._conn.execute("PRAGMA table_info(audit_logs)").fetchall()
+        }
+        if audit_cols and "prev_hash" not in audit_cols:
+            self._conn.execute("ALTER TABLE audit_logs ADD COLUMN prev_hash TEXT NOT NULL DEFAULT ''")
+        if audit_cols and "entry_hash" not in audit_cols:
+            self._conn.execute("ALTER TABLE audit_logs ADD COLUMN entry_hash TEXT NOT NULL DEFAULT ''")
 
         # 2. Copy legacy 'messages' rows into 'session_messages' once if present and empty
         tables = {
@@ -164,14 +192,45 @@ class MemoryStore:
         args: dict[str, Any],
         approved: bool,
         status: str,
-    ) -> None:
+    ) -> str:
+        args_json = json.dumps(args, sort_keys=True)
+        approved_int = int(approved)
+        ts = _utc_now()
         with self._lock:
+            row = self._conn.execute(
+                "SELECT entry_hash FROM audit_logs WHERE entry_hash != '' ORDER BY id DESC LIMIT 1"
+            ).fetchone()
+            prev_hash = row[0] if row and row[0] else GENESIS_HASH
+            entry_hash = _compute_audit_hash(
+                prev_hash, device_id, tool_name, risk_tier, args_json, approved_int, status, ts
+            )
             self._conn.execute(
-                "INSERT INTO audit_logs (device_id, tool_name, risk_tier, args_json, approved, status, ts) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?)",
-                (device_id, tool_name, risk_tier, json.dumps(args), int(approved), status, _utc_now()),
+                "INSERT INTO audit_logs (device_id, tool_name, risk_tier, args_json, approved, status, ts, prev_hash, entry_hash) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (device_id, tool_name, risk_tier, args_json, approved_int, status, ts, prev_hash, entry_hash),
             )
             self._conn.commit()
+            return entry_hash
+
+    def verify_audit_chain(self) -> tuple[bool, int | None]:
+        """Verify SHA-256 hash chain over all hash-chained audit_logs rows."""
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT id, device_id, tool_name, risk_tier, args_json, approved, status, ts, prev_hash, entry_hash "
+                "FROM audit_logs WHERE entry_hash != '' ORDER BY id ASC"
+            ).fetchall()
+        expected_prev = GENESIS_HASH
+        for row in rows:
+            rid, device_id, tool_name, risk_tier, args_json, approved, status, ts, prev_hash, entry_hash = row
+            if prev_hash != expected_prev:
+                return False, int(rid)
+            computed = _compute_audit_hash(
+                prev_hash, device_id, tool_name, int(risk_tier), args_json, int(approved), status, ts
+            )
+            if computed != entry_hash:
+                return False, int(rid)
+            expected_prev = entry_hash
+        return True, None
 
     def add_reminder(self, message: str, due_at: str) -> int:
         with self._lock:

@@ -14,7 +14,7 @@
   <img src="https://img.shields.io/badge/Python-3.11%2B-35D6F2?logo=python&logoColor=white" alt="Python 3.11+" />
   <img src="https://img.shields.io/badge/Platform-Windows%2011-0078D4?logo=windows&logoColor=white" alt="Windows 11" />
   <img src="https://img.shields.io/badge/LLM-Ollama%20Local-8275FF" alt="Ollama Local" />
-  <img src="https://img.shields.io/badge/Tests-123%20Passing-35C98A" alt="Tests Passing" />
+  <img src="https://img.shields.io/badge/Tests-133%20Passing-35C98A" alt="Tests Passing" />
   <img src="https://img.shields.io/badge/License-MIT-F4F7FC" alt="MIT License" />
 </p>
 
@@ -58,8 +58,8 @@ flowchart LR
 | `jarvis/api/` | Authenticated FastAPI gateway (`GET /` serves the redesigned HTML Web UI with live metrics, voice orb & wave bars, sidebar & responsive drawer; `/api/v1/system/metrics`, `/api/v1/productivity`, `/api/v1/notes`, `/api/v1/files`, `/api/v1/chat`, `/api/v1/ask_stream`, `/api/v1/vision/analyze`, `/logo.svg`, `/favicon.ico`) |
 | `scripts/` | Single-command launcher (`run_jarvis.py` via `.\run.ps1`), Telegram long-polling runner (`run_telegram.py`), `backup.py` |
 | `design/` | Official SVG logo (`jarvis_logo.svg`, mirrored at `assets/brand/jarvis_icon.svg` for favicon) |
-| `tests/` | 118 passing `pytest` tests covering core, brain, voice, memory, study mode, quiz, calendar, Phases 0–6, Telegram security, LLM tool calling, multi-user scaling, hardware profiles, security hardening, PySide6 HUD, Android companion, and redesigned Web UI |
-| `apps/` | **Scaffolds only** (not yet full apps): React + TypeScript (`apps/web`), PySide6 (`apps/desktop`), Kotlin Android (`apps/android`) |
+| `tests/` | 133 passing `pytest` tests covering core, brain, voice, memory, study mode, quiz, calendar, Phases 0–6, Telegram security, LLM tool calling, multi-user scaling, hardware profiles, security hardening, cookie exchange, hash-chained audit logs, tracing, MCP, routine compiler, golden evals, PySide6 HUD, Android companion, and redesigned Web UI |
+| `apps/` | **Scaffolds & next-gen targets:** `apps/desktop` (**primary next-gen PySide6 HUD**), `apps/web` (React + TS scaffold), `apps/android` (Kotlin Android 13+ Gradle scaffold) |
 
 ---
 
@@ -120,7 +120,7 @@ See [SECURITY.md](SECURITY.md) and [docs/TOOL_PERMISSION_MATRIX.md](docs/TOOL_PE
 ---
 
 ## Documentation (`docs/`)
-20 engineering specifications are maintained in [`docs/`](docs/):
+21 engineering specifications are maintained in [`docs/`](docs/):
 - Product & Specs: [PRD.md](docs/PRD.md) · [SRS.md](docs/SRS.md) · [TRD.md](docs/TRD.md) · [DESIGN_SYSTEM.md](docs/DESIGN_SYSTEM.md)
 - Architecture: [ARCHITECTURE.md](docs/ARCHITECTURE.md) · [SYSTEM_DESIGN.md](docs/SYSTEM_DESIGN.md) · [API_SPECIFICATION.md](docs/API_SPECIFICATION.md) · [DATABASE_DESIGN.md](docs/DATABASE_DESIGN.md)
 - Security & Policy: [SECURITY.md](docs/SECURITY.md) · [AI_POLICY.md](docs/AI_POLICY.md) · [TOOL_PERMISSION_MATRIX.md](docs/TOOL_PERMISSION_MATRIX.md) · [PRIVACY_POLICY.md](docs/PRIVACY_POLICY.md)
