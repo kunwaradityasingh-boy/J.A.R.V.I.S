@@ -82,6 +82,15 @@ class MemoryStore:
                 "due_date TEXT NOT NULL DEFAULT '', "
                 "ts TEXT NOT NULL)"
             )
+            self._conn.execute(
+                "CREATE TABLE IF NOT EXISTS feedback ("
+                "id INTEGER PRIMARY KEY AUTOINCREMENT, "
+                "session_id TEXT NOT NULL, "
+                "reply_text TEXT NOT NULL, "
+                "rating INTEGER NOT NULL, "
+                "note TEXT NOT NULL DEFAULT '', "
+                "ts TEXT NOT NULL)"
+            )
             self._migrate_legacy_schema()
             self._conn.commit()
 
@@ -238,6 +247,22 @@ class MemoryStore:
             )
             self._conn.commit()
             return cur.rowcount > 0
+
+    def save_feedback(self, session_id: str, reply_text: str, rating: int, note: str = "") -> int:
+        safe_rating = 1 if rating >= 0 else -1
+        with self._lock:
+            cur = self._conn.execute(
+                "INSERT INTO feedback (session_id, reply_text, rating, note, ts) VALUES (?, ?, ?, ?, ?)",
+                (session_id, reply_text[:1000], safe_rating, note[:300], _utc_now()),
+            )
+            self._conn.commit()
+            return int(cur.lastrowid)
+
+    def get_feedback_summary(self) -> dict[str, int]:
+        with self._lock:
+            pos = self._conn.execute("SELECT COUNT(*) FROM feedback WHERE rating > 0").fetchone()[0]
+            neg = self._conn.execute("SELECT COUNT(*) FROM feedback WHERE rating < 0").fetchone()[0]
+            return {"positive": int(pos), "negative": int(neg), "total": int(pos + neg)}
 
     def close(self) -> None:
         with self._lock:

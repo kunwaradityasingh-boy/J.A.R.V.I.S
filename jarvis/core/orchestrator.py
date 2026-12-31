@@ -9,6 +9,7 @@ from dataclasses import dataclass
 from typing import Any, Callable, Iterator
 
 from jarvis.brain import Intent, IntentRouter, build_system_prompt, detect_language
+from jarvis.brain.cloud_fallback import FreeCloudLLMClient
 from jarvis.brain.llm import OllamaClient
 from jarvis.brain.planner import parse_structured_plan
 from jarvis.brain.tool_calling import (
@@ -98,6 +99,7 @@ class JarvisOrchestrator:
             )
         self.router = router or IntentRouter()
         self.llm = llm or OllamaClient(host=self.config.ollama_host)
+        self.cloud_llm = FreeCloudLLMClient()
         self._quiz_lock = threading.Lock()
         self._quiz_sessions: dict[str, ExamQuizSession] = {"default": ExamQuizSession(self.rag)}
 
@@ -419,7 +421,13 @@ class JarvisOrchestrator:
         try:
             reply = self.llm.chat(model=decision.model, messages=messages) or "I am ready, Aditya Sir."
         except LLMConnectionError:
-            reply = f"[{decision.model} | {lang}] Local LLM is offline right now, Aditya Sir."
+            if self.cloud_llm.is_configured:
+                try:
+                    reply = self.cloud_llm.chat(messages) or "I am ready, Aditya Sir."
+                except LLMConnectionError:
+                    reply = f"[{decision.model} | {lang}] Local LLM is offline right now, Aditya Sir."
+            else:
+                reply = f"[{decision.model} | {lang}] Local LLM is offline right now, Aditya Sir."
 
         self.memory.save_message(session_id, "assistant", reply, lang=lang)
         return OrchestratorResponse(text=reply, lang=lang, intent=decision.intent, model=decision.model)

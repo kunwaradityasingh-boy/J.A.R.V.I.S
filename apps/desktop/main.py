@@ -224,6 +224,7 @@ def launch_desktop_ui() -> None:
             )
             self.current_theme = "dark"
             self.voice_enabled = True
+            self._last_reply = ""
             self._stop_flag = threading.Event()
             self._shutdown_flag = threading.Event()
             self._gateway_proc: subprocess.Popen[bytes] | None = None
@@ -360,11 +361,19 @@ def launch_desktop_ui() -> None:
             self.entry.returnPressed.connect(self._on_send)
             stop_sm_btn = QPushButton("Stop")
             stop_sm_btn.clicked.connect(self._stop_speech_only)
+            like_btn = QPushButton("+1")
+            like_btn.setToolTip("Good reply")
+            like_btn.clicked.connect(lambda: self._record_feedback(1))
+            dislike_btn = QPushButton("-1")
+            dislike_btn.setToolTip("Needs improvement")
+            dislike_btn.clicked.connect(lambda: self._record_feedback(-1))
             send_btn = QPushButton("Send")
             send_btn.setObjectName("primary")
             send_btn.clicked.connect(self._on_send)
             input_row.addWidget(photo_sm_btn)
             input_row.addWidget(self.entry, 1)
+            input_row.addWidget(like_btn)
+            input_row.addWidget(dislike_btn)
             input_row.addWidget(stop_sm_btn)
             input_row.addWidget(send_btn)
             center_l.addLayout(input_row)
@@ -707,7 +716,15 @@ def launch_desktop_ui() -> None:
 
             threading.Thread(target=_worker, daemon=True).start()
 
+        def _record_feedback(self, rating: int) -> None:
+            if not self._last_reply:
+                return
+            self.orchestrator.memory.save_feedback("pyside-hud", self._last_reply, rating)
+            label = "Positive feedback saved." if rating > 0 else "Feedback noted — I will keep improving."
+            self._append_msg("J.A.R.V.I.S.", label)
+
         def _on_reply(self, sender: str, text: str) -> None:
+            self._last_reply = text
             self._append_msg(sender, text)
             self._speak_async(text)
 

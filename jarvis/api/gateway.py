@@ -204,6 +204,21 @@ def productivity(_user: str = Depends(_require_owner)):
     }
 
 
+class FeedbackRequest(BaseModel):
+    session_id: str = "web-default"
+    reply_text: str
+    rating: int
+    note: str = ""
+
+
+@app.post("/api/v1/feedback")
+def submit_feedback(req: FeedbackRequest, user_id: str = Depends(verify_bearer_token)):
+    orch = get_orchestrator()
+    scoped_sid = _scope_session(user_id, req.session_id)
+    fid = orch.memory.save_feedback(scoped_sid, req.reply_text, req.rating, req.note)
+    return {"id": fid, "summary": orch.memory.get_feedback_summary()}
+
+
 @app.get("/api/v1/notes")
 def list_notes(_user: str = Depends(_require_owner)):
     orch = get_orchestrator()
