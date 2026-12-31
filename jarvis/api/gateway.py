@@ -280,6 +280,36 @@ def verify_audit(_user: str = Depends(_require_owner)):
     return {"intact": ok, "tampered_row_id": bad_id}
 
 
+class EmergencyStopRequest(BaseModel):
+    reason: str = "owner_requested"
+
+
+@app.post("/api/v1/emergency-stop")
+def trigger_emergency_stop(req: EmergencyStopRequest, user_id: str = Depends(_require_owner)):
+    orch = get_orchestrator()
+    orch.emergency_stop.trigger(reason=req.reason, by=user_id)
+    orch.memory.log_tool_execution(
+        f"api:{user_id}", "emergency_stop", 3, {"reason": req.reason}, True, "triggered"
+    )
+    return {"triggered": True, "reason": orch.emergency_stop.reason, "by": user_id}
+
+
+@app.post("/api/v1/emergency-stop/reset")
+def reset_emergency_stop(user_id: str = Depends(_require_owner)):
+    orch = get_orchestrator()
+    orch.emergency_stop.reset()
+    orch.memory.log_tool_execution(
+        f"api:{user_id}", "emergency_stop_reset", 3, {}, True, "reset"
+    )
+    return {"triggered": False}
+
+
+@app.get("/api/v1/emergency-stop/status")
+def emergency_stop_status(_user: str = Depends(_require_owner)):
+    es = get_orchestrator().emergency_stop
+    return {"triggered": es.triggered, "reason": es.reason, "by": es.triggered_by}
+
+
 @app.post("/api/v1/auth/code")
 def create_exchange_code(user_id: str = Depends(verify_bearer_token)):
     code = issue_exchange_code(user_id)

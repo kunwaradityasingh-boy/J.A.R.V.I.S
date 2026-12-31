@@ -5,7 +5,9 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any, Callable
 
+from jarvis.core.exceptions import PermissionDeniedError
 from jarvis.memory.db import MemoryStore
+from jarvis.security.auth import EmergencyStop
 from jarvis.tools.permissions import PermissionGuard, RiskTier
 
 
@@ -20,11 +22,17 @@ class RegisteredTool:
 
 
 class ToolRegistry:
-    """Centralized registry enforcing PermissionGuard and audit logging on every call."""
+    """Centralized registry enforcing PermissionGuard, EmergencyStop, and audit logging."""
 
-    def __init__(self, guard: PermissionGuard | None = None, memory: MemoryStore | None = None):
+    def __init__(
+        self,
+        guard: PermissionGuard | None = None,
+        memory: MemoryStore | None = None,
+        emergency_stop: EmergencyStop | None = None,
+    ):
         self.guard = guard or PermissionGuard()
         self.memory = memory
+        self.emergency_stop = emergency_stop or EmergencyStop()
         self._tools: dict[str, RegisteredTool] = {}
 
     def register(
@@ -40,6 +48,11 @@ class ToolRegistry:
         confirmed: bool = False,
         **kwargs: Any,
     ) -> Any:
+        if self.emergency_stop.triggered:
+            msg = f"Emergency Stop is active ({self.emergency_stop.reason or 'halted'}). Action '{name}' blocked."
+            if self.memory:
+                self.memory.log_tool_execution(device_id, name, 3, kwargs, False, "emergency_stop_blocked")
+            raise PermissionDeniedError(msg)
         if name not in self._tools:
             raise KeyError(f"Unknown tool: {name!r}")
         tool = self._tools[name]

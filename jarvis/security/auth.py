@@ -73,13 +73,83 @@ class RateLimiter:
 
 
 class EmergencyStop:
-    """Global emergency stop flag to halt active agents and sensors."""
+    """Global emergency stop flag with lockout state and reason tracking."""
 
     def __init__(self):
         self.triggered: bool = False
+        self.reason: str = ""
+        self.triggered_by: str = ""
 
-    def trigger(self) -> None:
+    def trigger(self, reason: str = "owner_stop", by: str = "owner") -> None:
         self.triggered = True
+        self.reason = reason
+        self.triggered_by = by
 
     def reset(self) -> None:
         self.triggered = False
+        self.reason = ""
+        self.triggered_by = ""
+
+
+@dataclass(frozen=True)
+class ApprovalTicket:
+    approval_id: str
+    tool_name: str
+    params_hash: str
+    owner_id: str
+    expires_at: float
+    used: bool = False
+
+
+class ApprovalManager:
+    """Issues single-use, expiring approvals bound to exact (tool_name, params)."""
+
+    def __init__(self, ttl_sec: float = 120.0):
+        self.ttl_sec = ttl_sec
+        self._tickets: dict[str, ApprovalTicket] = {}
+
+    @staticmethod
+    def hash_params(params: dict) -> str:
+        import json
+
+        canonical = json.dumps(params, sort_keys=True, separators=(",", ":"))
+        return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+    def issue(self, tool_name: str, params: dict, *, owner_id: str = "owner", now: float | None = None) -> str:
+        ts = now if now is not None else time.time()
+        aid = secrets.token_urlsafe(16)
+        self._tickets[aid] = ApprovalTicket(
+            approval_id=aid,
+            tool_name=tool_name,
+            params_hash=self.hash_params(params),
+            owner_id=owner_id,
+            expires_at=ts + self.ttl_sec,
+        )
+        return aid
+
+    def consume(
+        self,
+        approval_id: str,
+        tool_name: str,
+        params: dict,
+        *,
+        owner_id: str = "owner",
+        now: float | None = None,
+    ) -> bool:
+        ts = now if now is not None else time.time()
+        ticket = self._tickets.get(approval_id)
+        if not ticket or ticket.used or ticket.expires_at < ts:
+            return False
+        if ticket.owner_id != owner_id or ticket.tool_name != tool_name:
+            return False
+        if not secrets.compare_digest(ticket.params_hash, self.hash_params(params)):
+            return False
+        self._tickets[approval_id] = ApprovalTicket(
+            approval_id=ticket.approval_id,
+            tool_name=ticket.tool_name,
+            params_hash=ticket.params_hash,
+            owner_id=ticket.owner_id,
+            expires_at=ticket.expires_at,
+            used=True,
+        )
+        return True

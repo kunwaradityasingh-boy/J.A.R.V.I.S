@@ -22,6 +22,7 @@ from jarvis.core.exceptions import LLMConnectionError, PermissionDeniedError
 from jarvis.integrations.telegram import BLOCKED_TELEGRAM_TOOLS
 from jarvis.memory import LocalRAGv2, MemoryStore
 from jarvis.memory.quiz import ExamQuizSession
+from jarvis.security.auth import ApprovalManager, EmergencyStop
 from jarvis.tools.builtins import (
     normalize_devanagari_command,
     parse_direct_command,
@@ -84,12 +85,16 @@ class JarvisOrchestrator:
         llm: OllamaClient | None = None,
         notify_fn: Callable[[str], Any] | None = None,
         routines: dict[str, list[str]] | None = None,
+        emergency_stop: EmergencyStop | None = None,
+        approvals: ApprovalManager | None = None,
     ):
         self.config = config or get_config()
         self.memory = memory or MemoryStore(self.config.db_path)
         self.rag = rag or LocalRAGv2(self.config.docs_dir)
         self.routines = routines if routines is not None else {}
-        self.registry = registry or ToolRegistry(memory=self.memory)
+        self.emergency_stop = emergency_stop or EmergencyStop()
+        self.approvals = approvals or ApprovalManager()
+        self.registry = registry or ToolRegistry(memory=self.memory, emergency_stop=self.emergency_stop)
         if registry is None:
             register_builtin_tools(
                 self.registry,
@@ -444,6 +449,11 @@ class JarvisOrchestrator:
             reply = "Goodbye, Aditya Sir. Shutting down."
             self.memory.save_message(session_id, "assistant", reply, lang=lang, owner_id=owner_id)
             return OrchestratorResponse(text=reply, lang=lang, intent=decision.intent, model=decision.model)
+
+        if self.emergency_stop.triggered:
+            reply = f"Emergency Stop is active ({self.emergency_stop.reason or 'halted'}). Owner reset required before running actions."
+            self.memory.save_message(session_id, "assistant", reply, lang=lang, owner_id=owner_id)
+            return OrchestratorResponse(text=reply, lang=lang, intent=decision.intent, model=decision.model, tool_used="emergency_stop")
 
         quiz_reply = self._handle_quiz_turn(text, session_id=session_id)
         if quiz_reply is not None:

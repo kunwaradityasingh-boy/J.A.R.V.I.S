@@ -1,53 +1,50 @@
-"""Backup helper for J.A.R.V.I.S. memory database with optional encryption."""
+"""Backup helper for J.A.R.V.I.S. memory database with vetted AES-256-GCM encryption."""
 
 from __future__ import annotations
 
 import argparse
 import base64
-import hashlib
-import hmac
 import os
 from pathlib import Path
+
+from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+from cryptography.hazmat.primitives.kdf.scrypt import Scrypt
 
 from jarvis.core.config import get_config
 from jarvis.memory.knowledge_graph import backup_database
 
+_MAGIC = b"JVAEAD2"  # Versioned AES-256-GCM envelope
+_SALT_LEN = 16
+_NONCE_LEN = 12
 
-def _derive_keystream(key: bytes, nonce: bytes, length: int) -> bytes:
-    out = bytearray()
-    counter = 0
-    while len(out) < length:
-        block = hmac.new(key, nonce + counter.to_bytes(8, "big"), hashlib.sha256).digest()
-        out.extend(block)
-        counter += 1
-    return bytes(out[:length])
+
+def _derive_key(passphrase: str, salt: bytes) -> bytes:
+    kdf = Scrypt(salt=salt, length=32, n=2**14, r=8, p=1)
+    return kdf.derive(passphrase.encode("utf-8"))
 
 
 def encrypt_bytes(data: bytes, passphrase: str) -> bytes:
-    """Encrypt backup bytes with authenticated stream cipher (stdlib-only fallback)."""
-    salt = os.urandom(16)
-    nonce = os.urandom(16)
-    key = hashlib.scrypt(passphrase.encode("utf-8"), salt=salt, n=2**14, r=8, p=1, dklen=32)
-    stream = _derive_keystream(key, nonce, len(data))
-    ciphertext = bytes(a ^ b for a, b in zip(data, stream))
-    tag = hmac.new(key, salt + nonce + ciphertext, hashlib.sha256).digest()
-    return b"JVENC1" + salt + nonce + tag + ciphertext
+    """Encrypt bytes using vetted AES-256-GCM with Scrypt key derivation."""
+    salt = os.urandom(_SALT_LEN)
+    nonce = os.urandom(_NONCE_LEN)
+    key = _derive_key(passphrase, salt)
+    ciphertext = AESGCM(key).encrypt(nonce, data, _MAGIC + salt)
+    return _MAGIC + salt + nonce + ciphertext
 
 
 def decrypt_bytes(blob: bytes, passphrase: str) -> bytes:
-    """Decrypt bytes produced by encrypt_bytes() and verify integrity tag."""
-    if not blob.startswith(b"JVENC1") or len(blob) < 70:
+    """Decrypt and authenticate an AES-256-GCM backup envelope."""
+    header_len = len(_MAGIC) + _SALT_LEN + _NONCE_LEN
+    if not blob.startswith(_MAGIC) or len(blob) < header_len + 16:
         raise ValueError("Invalid encrypted backup format.")
-    salt = blob[6:22]
-    nonce = blob[22:38]
-    tag = blob[38:70]
-    ciphertext = blob[70:]
-    key = hashlib.scrypt(passphrase.encode("utf-8"), salt=salt, n=2**14, r=8, p=1, dklen=32)
-    expected = hmac.new(key, salt + nonce + ciphertext, hashlib.sha256).digest()
-    if not hmac.compare_digest(tag, expected):
-        raise ValueError("Backup passphrase incorrect or file corrupted.")
-    stream = _derive_keystream(key, nonce, len(ciphertext))
-    return bytes(a ^ b for a, b in zip(ciphertext, stream))
+    salt = blob[len(_MAGIC) : len(_MAGIC) + _SALT_LEN]
+    nonce = blob[len(_MAGIC) + _SALT_LEN : header_len]
+    ciphertext = blob[header_len:]
+    key = _derive_key(passphrase, salt)
+    try:
+        return AESGCM(key).decrypt(nonce, ciphertext, _MAGIC + salt)
+    except Exception as exc:
+        raise ValueError("Backup passphrase incorrect or file corrupted.") from exc
 
 
 def create_backup(encrypt: bool = False, passphrase: str = "") -> Path:
@@ -60,8 +57,7 @@ def create_backup(encrypt: bool = False, passphrase: str = "") -> Path:
         if not secret:
             raise ValueError("Set JARVIS_BACKUP_PASSPHRASE or pass --passphrase when using --encrypt.")
         enc_path = dst.with_suffix(dst.suffix + ".enc")
-        enc_bytes = encrypt_bytes(dst.read_bytes(), secret)
-        enc_path.write_bytes(base64.b64encode(enc_bytes))
+        enc_path.write_bytes(base64.b64encode(encrypt_bytes(dst.read_bytes(), secret)))
         dst.unlink(missing_ok=True)
         return enc_path
     return dst
@@ -69,7 +65,7 @@ def create_backup(encrypt: bool = False, passphrase: str = "") -> Path:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="Backup J.A.R.V.I.S. SQLite database.")
-    parser.add_argument("--encrypt", action="store_true", help="Encrypt the backup file.")
+    parser.add_argument("--encrypt", action="store_true", help="Encrypt the backup using AES-256-GCM.")
     parser.add_argument("--passphrase", default="", help="Optional passphrase (or use JARVIS_BACKUP_PASSPHRASE).")
     args = parser.parse_args()
     try:
