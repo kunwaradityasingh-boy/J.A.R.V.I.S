@@ -17,10 +17,31 @@ from pathlib import Path
 import requests
 
 from jarvis.api.web_ui import build_web_app_url
+from jarvis.brain import Intent
+from jarvis.core.config import get_config
 from jarvis.core.orchestrator import JarvisOrchestrator
+from jarvis.tools.builtins import asks_about_active_window
 from jarvis.tools.system import get_system_metrics
+from jarvis.vision.screen import analyze_image_bytes
+from jarvis_features import get_clipboard_text, load_or_create_routines
+from jarvis_pro import get_active_window_title, start_proactive_watcher
 
 THEME_PATH = Path(__file__).resolve().parent / "themes" / "dark.qss"
+LIGHT_QSS = """
+QWidget { background-color: #F4F6FB; color: #0F172A; font-family: "Inter", "Segoe UI", sans-serif; font-size: 13px; }
+QFrame#panel, QFrame#card { background-color: #FFFFFF; border: 1px solid #DCE3F0; border-radius: 12px; }
+QLabel#muted { color: #475569; font-size: 12px; }
+QLabel#title { color: #0F172A; font-size: 16px; font-weight: 700; letter-spacing: 0.08em; }
+QLineEdit, QTextEdit { background-color: #FFFFFF; color: #0F172A; border: 1px solid #DCE3F0; border-radius: 10px; padding: 8px 12px; }
+QLineEdit:focus { border-color: #0D9488; }
+QPushButton { background-color: #EEF2F9; color: #0F172A; border: 1px solid #DCE3F0; border-radius: 10px; padding: 8px 14px; }
+QPushButton:hover { border-color: #0D9488; color: #0D9488; }
+QPushButton#primary { background-color: #0D9488; color: #FFFFFF; border-color: #0D9488; font-weight: 700; }
+QPushButton#danger { background-color: transparent; color: #DC2626; border: 1px solid #DC2626; font-weight: 700; }
+QPushButton#danger:hover { background-color: #DC2626; color: #FFFFFF; }
+QProgressBar { background-color: #EEF2F9; border: 1px solid #DCE3F0; border-radius: 6px; height: 10px; text-align: center; font-size: 10px; color: #0F172A; }
+QProgressBar::chunk { background-color: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #0D9488, stop:1 #4F46E5); border-radius: 5px; }
+"""
 LOGO_PATH = Path(__file__).resolve().parents[2] / "design" / "jarvis_logo.svg"
 _LEGACY_JARVIS_PATH = Path(__file__).resolve().parents[2] / "jarvis.py"
 
@@ -84,6 +105,7 @@ def launch_desktop_ui() -> None:
         from PySide6.QtGui import QColor, QIcon, QKeySequence, QPainter, QPen, QRadialGradient, QShortcut  # type: ignore
         from PySide6.QtWidgets import (  # type: ignore
             QApplication,
+            QFileDialog,
             QFrame,
             QHBoxLayout,
             QLabel,
@@ -106,6 +128,7 @@ def launch_desktop_ui() -> None:
         reply_ready = Signal(str, str)
         user_heard = Signal(str)
         state_changed = Signal(str)
+        exit_requested = Signal()
 
     class JarvisOrbWidget(QWidget):
         """Animated glowing orbital core representing J.A.R.V.I.S. state."""
@@ -173,9 +196,11 @@ def launch_desktop_ui() -> None:
             if LOGO_PATH.exists():
                 self.setWindowIcon(QIcon(str(LOGO_PATH)))
 
-            self.orchestrator = JarvisOrchestrator()
+            self.routines = load_or_create_routines()
             self.voice_mod = _load_legacy_voice()
             self.speaker = self.voice_mod.init_speaker()
+            self.orchestrator = JarvisOrchestrator(routines=self.routines, notify_fn=self._notify_from_bg)
+            self.current_theme = "dark"
             self.voice_enabled = True
             self.mic_active = False
             self._mic_thread: threading.Thread | None = None
@@ -185,6 +210,7 @@ def launch_desktop_ui() -> None:
             self.bridge.reply_ready.connect(self._on_reply)
             self.bridge.user_heard.connect(self._on_user_heard)
             self.bridge.state_changed.connect(self._set_orb_state_text)
+            self.bridge.exit_requested.connect(lambda: QTimer.singleShot(800, QApplication.quit))
             self._stop_flag = threading.Event()
 
             root_layout = QHBoxLayout(self)
@@ -231,6 +257,14 @@ def launch_desktop_ui() -> None:
             self.voice_btn.clicked.connect(self._toggle_voice)
             left_l.addWidget(self.voice_btn)
 
+            self.theme_btn = QPushButton("Light Theme")
+            self.theme_btn.clicked.connect(self._toggle_theme)
+            left_l.addWidget(self.theme_btn)
+
+            photo_btn = QPushButton("Photo / Document")
+            photo_btn.clicked.connect(self._on_upload_photo)
+            left_l.addWidget(photo_btn)
+
             web_btn = QPushButton("Open Web App")
             web_btn.clicked.connect(self._open_web_app)
             left_l.addWidget(web_btn)
@@ -252,12 +286,18 @@ def launch_desktop_ui() -> None:
 
             input_row = QHBoxLayout()
             self.entry = QLineEdit()
-            self.entry.setPlaceholderText("Ask J.A.R.V.I.S. anything...")
+            self.entry.setPlaceholderText("Ask J.A.R.V.I.S. anything or upload a photo...")
             self.entry.returnPressed.connect(self._on_send)
+            photo_sm_btn = QPushButton("Photo")
+            photo_sm_btn.clicked.connect(self._on_upload_photo)
+            stop_sm_btn = QPushButton("Stop")
+            stop_sm_btn.clicked.connect(self._stop_speech_only)
             send_btn = QPushButton("Send")
             send_btn.setObjectName("primary")
             send_btn.clicked.connect(self._on_send)
+            input_row.addWidget(photo_sm_btn)
             input_row.addWidget(self.entry)
+            input_row.addWidget(stop_sm_btn)
             input_row.addWidget(send_btn)
             center_l.addLayout(input_row)
 
@@ -309,7 +349,71 @@ def launch_desktop_ui() -> None:
             self.shortcut_toggle = QShortcut(QKeySequence("Ctrl+Shift+J"), self)
             self.shortcut_toggle.activated.connect(self._toggle_visibility)
 
+            # Restore missed reminders & proactive system watcher
+            for missed_msg in self.orchestrator.announce_missed_reminders():
+                self.chat.append(f"<b>J.A.R.V.I.S.:</b> {missed_msg}")
+                self._speak_async(missed_msg)
+            threading.Thread(target=lambda: start_proactive_watcher(self._notify_from_bg), daemon=True).start()
+
             self._speak_async("All systems online, Aditya Sir. How can I help you?")
+
+        def _notify_from_bg(self, msg: str) -> None:
+            self.bridge.reply_ready.emit("J.A.R.V.I.S.", msg)
+
+        def _toggle_theme(self) -> None:
+            app_inst = QApplication.instance()
+            if self.current_theme == "dark":
+                self.current_theme = "light"
+                self.theme_btn.setText("Dark Theme")
+                if app_inst:
+                    app_inst.setStyleSheet(LIGHT_QSS)
+            else:
+                self.current_theme = "dark"
+                self.theme_btn.setText("Light Theme")
+                if app_inst:
+                    app_inst.setStyleSheet(load_qss_theme())
+
+        def _stop_speech_only(self) -> None:
+            self.voice_mod.stop_speaking()
+            self.bridge.state_changed.emit(OrbState.IDLE.value)
+            self.chat.append("<b>J.A.R.V.I.S.:</b> [Speech interrupted]")
+
+        def _on_upload_photo(self) -> None:
+            path, _ = QFileDialog.getOpenFileName(
+                self,
+                "Select Photo or Document Image",
+                "",
+                "Images (*.png *.jpg *.jpeg *.webp *.bmp)",
+            )
+            if not path:
+                return
+            question = self.entry.text().strip() or "Describe this photo or document clearly and read any important text."
+            self.entry.clear()
+            self.chat.append(f"<b>You:</b> [Photo: {Path(path).name}] {question}")
+            self.bridge.state_changed.emit(OrbState.THINKING.value)
+
+            def _vision_worker() -> None:
+                cfg = get_config()
+                try:
+                    image_bytes = Path(path).read_bytes()
+                    reply = analyze_image_bytes(
+                        image_bytes,
+                        question=question,
+                        model=cfg.ollama_vision_model,
+                        ollama_host=cfg.ollama_host,
+                    )
+                    self.bridge.reply_ready.emit(
+                        "J.A.R.V.I.S.",
+                        reply or "Could not extract details from this image, Aditya Sir.",
+                    )
+                except Exception as exc:
+                    self.bridge.reply_ready.emit(
+                        "J.A.R.V.I.S.",
+                        f"Unable to analyze photo right now, Aditya Sir: {exc}",
+                    )
+                    self.bridge.state_changed.emit(OrbState.IDLE.value)
+
+            threading.Thread(target=_vision_worker, daemon=True).start()
 
         def _gateway_healthy(self) -> bool:
             try:
@@ -465,10 +569,27 @@ def launch_desktop_ui() -> None:
             self.bridge.state_changed.emit(OrbState.THINKING.value)
 
             def _worker() -> None:
-                res = self.orchestrator.handle_text(text, session_id="pyside-hud", device_id="pc-desktop")
+                context_parts: list[str] = []
+                if asks_about_active_window(text):
+                    active_win = get_active_window_title()
+                    if active_win:
+                        context_parts.append(f"Active Window: {active_win}")
+                if "clipboard" in text.lower():
+                    clip = get_clipboard_text()
+                    context_parts.append(
+                        f"Clipboard content:\n{clip[:1500]}" if clip else "Clipboard: (empty)"
+                    )
+                res = self.orchestrator.handle_text(
+                    text,
+                    session_id="pyside-hud",
+                    device_id="pc-desktop",
+                    context="\n".join(context_parts),
+                )
                 if not self._stop_flag.is_set():
                     self.bridge.reply_ready.emit("J.A.R.V.I.S.", res.text)
                     self.bridge.state_changed.emit(OrbState.IDLE.value)
+                if res.intent == Intent.EXIT:
+                    self.bridge.exit_requested.emit()
 
             threading.Thread(target=_worker, daemon=True).start()
 
