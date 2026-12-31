@@ -323,6 +323,73 @@ def reset_emergency_stop(user_id: str = Depends(_require_owner)):
     return {"triggered": False}
 
 
+class MissionPlanRequest(BaseModel):
+    goal: str
+    steps: list[dict]
+
+
+class MissionExecuteRequest(BaseModel):
+    approval_id: str = ""
+
+
+@app.post("/api/v1/missions")
+def plan_mission(req: MissionPlanRequest, user_id: str = Depends(_require_owner)):
+    orch = get_orchestrator()
+    try:
+        mission = orch.missions.plan(req.goal, req.steps, owner_id=user_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+    return mission.to_dict()
+
+
+@app.get("/api/v1/missions")
+def list_missions(user_id: str = Depends(_require_owner)):
+    return {"missions": [m.to_dict() for m in get_orchestrator().missions.list_missions(owner_id=user_id)]}
+
+
+@app.post("/api/v1/missions/{mission_id}/approve")
+def approve_mission(mission_id: str, user_id: str = Depends(_require_owner)):
+    try:
+        approval_id = get_orchestrator().missions.approve(mission_id, owner_id=user_id)
+    except KeyError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+    return {"mission_id": mission_id, "approval_id": approval_id}
+
+
+@app.post("/api/v1/missions/{mission_id}/execute")
+def execute_mission(mission_id: str, req: MissionExecuteRequest, user_id: str = Depends(_require_owner)):
+    orch = get_orchestrator()
+    try:
+        mission, receipt = orch.missions.execute(
+            mission_id, owner_id=user_id, approval_id=req.approval_id, device_id=f"web:{user_id}"
+        )
+    except KeyError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(exc)) from exc
+    return {
+        "mission": mission.to_dict(),
+        "receipt": None if receipt is None else {
+            "tool_name": receipt.tool_name,
+            "sha256_hash": receipt.sha256_hash,
+            "timestamp": receipt.timestamp,
+        },
+    }
+
+
+@app.post("/api/v1/missions/{mission_id}/cancel")
+def cancel_mission(mission_id: str, user_id: str = Depends(_require_owner)):
+    try:
+        mission = get_orchestrator().missions.cancel(mission_id, owner_id=user_id)
+    except KeyError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+    return mission.to_dict()
+
+
 @app.get("/api/v1/emergency-stop/status")
 def emergency_stop_status(_user: str = Depends(_require_owner)):
     es = get_orchestrator().emergency_stop

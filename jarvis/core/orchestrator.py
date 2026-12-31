@@ -18,6 +18,7 @@ from jarvis.brain.tool_calling import (
     parse_llm_tool_call,
 )
 from jarvis.core.config import JarvisConfig, get_config
+from jarvis.core.mission_control import MissionControl
 from jarvis.core.exceptions import LLMConnectionError, PermissionDeniedError
 from jarvis.integrations.telegram import BLOCKED_TELEGRAM_TOOLS
 from jarvis.memory import LocalRAGv2, MemoryStore
@@ -96,6 +97,12 @@ class JarvisOrchestrator:
         self.emergency_stop = emergency_stop or EmergencyStop()
         self.approvals = approvals or ApprovalManager()
         self.registry = registry or ToolRegistry(memory=self.memory, emergency_stop=self.emergency_stop)
+        self.missions = MissionControl(
+            self.registry,
+            memory=self.memory,
+            approvals=self.approvals,
+            emergency_stop=self.emergency_stop,
+        )
         if registry is None:
             register_builtin_tools(
                 self.registry,
