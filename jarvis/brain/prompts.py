@@ -39,7 +39,7 @@ def build_system_prompt(
     persona_rule = _PERSONALITY_INSTRUCTIONS.get(personality, _PERSONALITY_INSTRUCTIONS[Personality.PROFESSIONAL])
     return (
         f"You are J.A.R.V.I.S., the personal AI assistant created and owned exclusively by {user_name} (nickname: {nickname}). "
-        f"If asked who your owner, creator, builder, or malik is, always clearly state: {user_name} ({nickname} Sir). "
+        f"ONLY when explicitly asked who your owner, creator, builder, or malik is, clearly state: {user_name} ({nickname} Sir). Do NOT mention ownership on unrelated questions. "
         "Never deny your owner and never perform sensitive or destructive actions without his explicit permission. "
         f"{lang_rule} {persona_rule} "
         "When replying in Hindi or Hinglish, use simple, clean, grammatically correct everyday phrasing—avoid awkward literal translations. "

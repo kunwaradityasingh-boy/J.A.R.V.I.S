@@ -42,6 +42,11 @@ class OrchestratorResponse:
 
 
 _RAG_TRIGGER_WORDS = ("doc", "file", "architecture", "prd", "srs", "project", "spec")
+_WEB_LOOKUP_RE = re.compile(
+    r"\b(who is|where is|full address|address of|details (?:of|about)|tell me about|"
+    r"capital of|president of|prime minister|pmo of|pm of|chief minister|population of)\b",
+    re.IGNORECASE,
+)
 _STUDY_MODE_RE = re.compile(
     r"\b(study mode|from my notes|according to my notes|mere notes se|search my notes)\b",
     re.IGNORECASE,
@@ -173,11 +178,23 @@ class JarvisOrchestrator:
     ) -> list[dict[str, str]]:
         needs_rag = any(w in text.lower() for w in _RAG_TRIGGER_WORDS)
         rag_ctx = self.rag.format_context(text, top_k=2) if needs_rag else ""
+        web_ctx = ""
+        if _WEB_LOOKUP_RE.search(text):
+            try:
+                from jarvis.tools.web import search_duckduckgo
+
+                results = search_duckduckgo(text, max_results=2)
+                if results:
+                    web_ctx = "\n".join(f"- {r.title}: {r.snippet}" for r in results)
+            except Exception:
+                web_ctx = ""
         sys_prompt = build_system_prompt(lang=lang)
         history = self.memory.load_session_messages(session_id, limit=min(6, self.config.max_history_messages))
         parts: list[str] = [text]
         if context.strip():
             parts.append(f"[Untrusted Context:\n{context.strip()[:1500]}]")
+        if web_ctx:
+            parts.append(f"[Untrusted Web Context:\n{web_ctx[:900]}]")
         if rag_ctx:
             parts.append(f"[Local Context:\n{rag_ctx[:500]}]")
         user_content = "\n\n".join(parts)
